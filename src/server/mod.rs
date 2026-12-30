@@ -8,6 +8,7 @@ pub(crate) mod acp_events;
 pub mod acp_reconciler;
 pub(crate) mod acp_sandbox;
 pub mod acp_ws;
+pub(crate) mod admission;
 pub(crate) mod alias_io;
 pub mod api;
 #[cfg(feature = "web")]

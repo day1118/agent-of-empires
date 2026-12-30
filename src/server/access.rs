@@ -526,6 +526,8 @@ pub(super) const CITYHALL_MUTATION_DENY: &[(&str, &str)] = &[
     ("POST", "/api/cityhall/apply"),
     ("POST", "/api/daemon/replaced-binary"),
     ("POST", "/api/daemon/restart"),
+    ("POST", "/api/daemon/restart-reservation"),
+    ("DELETE", "/api/daemon/restart-reservation/{id}"),
     ("POST", "/api/projects"),
     // Attaching a repo to a session takes an arbitrary host path, so it is denied for the
     // same reason `POST /api/projects` is.
@@ -1943,6 +1945,8 @@ mod tests {
         ("POST", "/api/client-log", Elevation::NotElevated, "{}"),
         ("POST", "/api/daemon/replaced-binary", Elevation::NotElevated, "{}"),
         ("POST", "/api/daemon/restart", Elevation::Elevated, "{}"),
+        ("POST", "/api/daemon/restart-reservation", Elevation::LocalOwnerOnly, "{}"),
+        ("DELETE", "/api/daemon/restart-reservation/{id}", Elevation::LocalOwnerOnly, "{}"),
         ("PATCH", "/api/default-profile", Elevation::Elevated, "{}"),
         ("DELETE", "/api/home-terminal", Elevation::NotElevated, "{}"),
         // Starts no shell, which would outlive the test.

@@ -531,6 +531,8 @@ fn queue_drain_batch<'a>(
 
 pub struct SessionService {
     pub(crate) work: Arc<super::runtime::RuntimeWork>,
+    /// Turn admission and the restart reservation that closes it.
+    pub(crate) admission: Arc<super::admission::AdmissionGate>,
     native_state: std::sync::OnceLock<std::sync::Weak<super::AppState>>,
     creations_by_profile: std::sync::Mutex<HashMap<String, usize>>,
     active_creations: std::sync::Mutex<HashMap<String, Arc<std::sync::Mutex<CreationEntry>>>>,
@@ -707,6 +709,8 @@ pub(crate) enum SendTurnError {
     PromptReceipt { published: bool },
     /// Post-publish: the forward to the agent failed.
     Send(crate::acp::supervisor::SupervisorError),
+    /// Pre-publish: a restart reservation closed turn admission. Nothing ran.
+    AdmissionClosed,
 }
 
 impl SendTurnError {
@@ -844,6 +848,7 @@ impl std::fmt::Display for SendTurnError {
                 write!(f, "could not save prompt handoff outcome")
             }
             Self::Send(e) => write!(f, "prompt forward failed: {e}"),
+            Self::AdmissionClosed => write!(f, "the Daemon is about to restart"),
         }
     }
 }
@@ -878,6 +883,7 @@ impl SessionService {
     ) -> Self {
         Self {
             work: Arc::new(super::runtime::RuntimeWork::with_shutdown(shutdown)),
+            admission: Arc::default(),
             native_state: std::sync::OnceLock::new(),
             creations_by_profile: std::sync::Mutex::new(HashMap::new()),
             active_creations: std::sync::Mutex::new(HashMap::new()),
@@ -1737,6 +1743,11 @@ impl SessionService {
             origin_session,
         } = turn;
         use crate::server::acp_reconciler::ResumeTrigger;
+        // Held until the turn is published, so a restart reservation sees it.
+        let _admission = self
+            .admission
+            .admit()
+            .map_err(|_| SendTurnError::AdmissionClosed)?;
         // Ownership gate, before ANY side effect (no wake, resume, publish, or forward for
         // a denied caller).
         let (acp_mode_id, yolo_mode, agent_key, profile, project_path) = {
@@ -4236,6 +4247,33 @@ impl SessionService {
             .ok()
     }
 
+    /// Close turn admission for a planned restart if no structured turn is running. See
+    /// [`super::admission`].
+    pub(crate) async fn reserve_restart(
+        &self,
+    ) -> Result<super::admission::Reservation, super::admission::ReserveRefused> {
+        self.admission.reserve(self.restart_blockers()).await
+    }
+
+    async fn restart_blockers(&self) -> Vec<String> {
+        let ids: Vec<String> = self
+            .instances
+            .read()
+            .await
+            .iter()
+            .filter(|inst| inst.is_structured())
+            .map(|inst| inst.id.clone())
+            .collect();
+        let mut busy = Vec::new();
+        for id in ids {
+            let control = self.fold_control_state(&id).await;
+            if control.turn_active || control.has_active_background_agent() {
+                busy.push(id);
+            }
+        }
+        busy
+    }
+
     /// Settle the prompt's disposition under a submission guard the caller
     /// already holds, so every turn-starting surface decides and dispatches as
     /// one step instead of dispatching unconditionally after the wait (#3649).
@@ -5927,6 +5965,40 @@ mod tests {
             spec_payload_hash(&imported),
             "a changed import cwd must change request identity"
         );
+    }
+
+    #[tokio::test]
+    async fn a_restart_reservation_refuses_a_turn_before_any_side_effect() {
+        let mut session = Instance::new("user-owned", "/tmp/aoe-admission-project");
+        session.id = "sess-user".to_string();
+        let service = crate::server::test_support::build_test_app_state(vec![session])
+            .session_service
+            .clone();
+        let send = || {
+            let service = Arc::clone(&service);
+            async move {
+                let turn = SendTurnRequest {
+                    resume_authority: crate::process::worker_registry::ResumeAuthority::Explicit,
+                    text: "hi",
+                    attachments: &[],
+                    woke_idle_dormant: false,
+                    prompt_ids: Vec::new(),
+                    synthesized: false,
+                    origin_session: None,
+                    no_revive: false,
+                    origin: crate::daemon::PromptOrigin::Unknown,
+                };
+                service
+                    .send_turn(&SessionCaller::User, "sess-user", turn)
+                    .await
+            }
+        };
+
+        let id = service.reserve_restart().await.expect("no turn is running").id;
+        assert!(matches!(send().await, Err(SendTurnError::AdmissionClosed)));
+        assert!(!service.acp_supervisor.is_running("sess-user").await);
+        assert!(service.admission.release(&id));
+        assert!(!matches!(send().await, Err(SendTurnError::AdmissionClosed)));
     }
 
     #[tokio::test]

@@ -1893,6 +1893,11 @@ fn map_send_error(e: SendTurnError) -> DispatchError {
             message,
         ),
         SendTurnError::Send(e) => DispatchError::internal(format!("prompt forward failed: {e}")),
+        SendTurnError::AdmissionClosed => DispatchError::with_kind(
+            codes::SERVICE_UNAVAILABLE,
+            "admission_closed",
+            "AoE is about to restart; the message was not sent, retry later",
+        ),
         e @ SendTurnError::PromptReceipt { .. } => DispatchError::internal(e.to_string()),
     }
 }

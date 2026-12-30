@@ -221,7 +221,8 @@ impl SessionService {
         let Some(_submission) = self.prompt_submission_for_session(id).await else {
             return;
         };
-        if self.work.shutdown.is_cancelled() {
+        // Its idle wake below starts a worker before `send_turn_inner` admits the turn.
+        if self.work.shutdown.is_cancelled() || self.admission.is_closed() {
             return;
         }
         let (prompt, dormant) = {

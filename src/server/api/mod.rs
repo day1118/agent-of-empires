@@ -23,6 +23,7 @@ pub mod plugins;
 mod projects;
 mod queue;
 pub(crate) mod replaced_binary;
+mod restart_reservation;
 mod sandbox_image;
 mod sandbox_login;
 mod scheduled_prompts;
@@ -84,6 +85,7 @@ pub use plugins::{
 };
 pub use projects::{create_project, delete_project, list_projects, update_project};
 pub use replaced_binary::{report_replaced_binary, restart_daemon};
+pub use restart_reservation::{release_restart_reservation, reserve_restart};
 #[cfg(test)]
 pub(crate) use sandbox_image::status_generation_for_test as sandbox_image_status_generation_for_test;
 pub(crate) use sandbox_image::{
@@ -1025,6 +1027,18 @@ mod tests {
             "/api/daemon/replaced-binary",
             "api::report_replaced_binary",
             "The report is held in memory and writes nothing to disk, so read-only accepts it.",
+        ),
+        (
+            "POST",
+            "/api/daemon/restart-reservation",
+            "api::reserve_restart",
+            "A local-owner reservation held in memory; it writes nothing to disk.",
+        ),
+        (
+            "DELETE",
+            "/api/daemon/restart-reservation/{id}",
+            "api::release_restart_reservation",
+            "Releases a local-owner reservation held in memory; it writes nothing to disk.",
         ),
         (
             "POST",

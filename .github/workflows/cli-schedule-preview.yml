@@ -1,0 +1,60 @@
+name: CLI schedule preview
+
+on:
+  push:
+    branches: [cli-schedule-preview]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '22'
+      - name: Build Linux x86_64 debug binary with dashboard
+        run: cargo build --locked --features web --bin aoe
+      - name: Package binary
+        run: tar -C target/debug -czf aoe-linux-x86_64-debug.tar.gz aoe
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: aoe-linux-x86_64-debug
+          path: aoe-linux-x86_64-debug.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  generated-files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          components: rustfmt
+      - name: Format Rust
+        run: |
+          cargo fmt --all
+          git diff --binary -- src > rustfmt.patch
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: cli-schedule-rustfmt
+          path: rustfmt.patch
+          if-no-files-found: error
+          retention-days: 7
+      - name: Generate CLI reference
+        run: cargo xtask gen-docs
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: cli-schedule-reference
+          path: docs/cli/reference.md
+          if-no-files-found: error
+          retention-days: 7

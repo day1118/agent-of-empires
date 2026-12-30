@@ -147,6 +147,9 @@ This document contains the help content for the `aoe` command-line program.
 * [`aoe acp history`↴](#aoe-acp-history)
 * [`aoe acp status`↴](#aoe-acp-status)
 * [`aoe acp prompt`↴](#aoe-acp-prompt)
+* [`aoe acp scheduled`↴](#aoe-acp-scheduled)
+* [`aoe acp scheduled list`↴](#aoe-acp-scheduled-list)
+* [`aoe acp scheduled cancel`↴](#aoe-acp-scheduled-cancel)
 * [`aoe acp set-option`↴](#aoe-acp-set-option)
 * [`aoe acp approve`↴](#aoe-acp-approve)
 * [`aoe acp cancel`↴](#aoe-acp-cancel)
@@ -2208,7 +2211,8 @@ Manage the ACP structured-view workers (doctor, ps, logs, prompt, approve, ...)
 * `restart` — Restart a worker, or start a stopped one through `aoe serve`
 * `history` — Print the persisted transcript for an agent session
 * `status` — Print live status for an agent session: highest/lowest seq, and whether the on-disk retention window has truncated history
-* `prompt` — Send a prompt to an agent session's agent
+* `prompt` — Send a prompt now or schedule it for later
+* `scheduled` — List or cancel saved messages for a structured session
 * `set-option` — Set a config option (model, mode, effort, ...) on a running agent session. The agent's own option id is the config id, e.g. `reasoning_effort`. A rejection by the agent is reported in the session's event stream, not here
 * `approve` — Resolve a pending approval (default: allow). Use --always for a session-scoped allow-list entry, --deny to refuse the request, and --option to answer a request that lists choices
 * `cancel` — Cancel the in-flight prompt for an agent session
@@ -2382,14 +2386,61 @@ Print live status for an agent session: highest/lowest seq, and whether the on-d
 
 ## `aoe acp prompt`
 
-Send a prompt to an agent session's agent
+Send a prompt now or schedule it for later
 
-**Usage:** `aoe acp prompt <SESSION> <TEXT>`
+**Usage:** `aoe acp prompt [OPTIONS] <SESSION> <TEXT>`
 
 ###### **Arguments:**
 
 * `<SESSION>` — Acp session id
 * `<TEXT>` — Prompt text. Pass `-` to read from stdin
+
+###### **Options:**
+
+* `--after <DURATION>` — Schedule after a delay such as 90s, 15m, or 1h30m
+* `--at <TIME>` — Schedule at an RFC 3339 timestamp or local time such as 14:30 or 'Thu 14:30'
+
+
+
+## `aoe acp scheduled`
+
+List or cancel saved messages for a structured session
+
+**Usage:** `aoe acp scheduled <COMMAND>`
+
+###### **Subcommands:**
+
+* `list` — List a session's saved messages
+* `cancel` — Cancel a saved message
+
+
+
+## `aoe acp scheduled list`
+
+List a session's saved messages
+
+**Usage:** `aoe acp scheduled list [OPTIONS] <SESSION>`
+
+###### **Arguments:**
+
+* `<SESSION>` — ACP session id
+
+###### **Options:**
+
+* `--json` — Emit machine-readable JSON
+
+
+
+## `aoe acp scheduled cancel`
+
+Cancel a saved message
+
+**Usage:** `aoe acp scheduled cancel <SESSION> <ID>`
+
+###### **Arguments:**
+
+* `<SESSION>` — ACP session id
+* `<ID>` — Message id from the scheduled list
 
 
 

@@ -10,6 +10,8 @@ use crate::acp::node;
 use crate::acp::resolved_agent::{AcpAgentSource, ResolvedAcpAgent};
 use crate::agents::registry_lifecycle;
 
+mod scheduled;
+
 #[derive(Subcommand)]
 pub enum AcpCommands {
     /// Verify the structured view can start: Node runtime, configured agents,
@@ -145,13 +147,22 @@ pub enum AcpCommands {
         #[arg(long)]
         json: bool,
     },
-    /// Send a prompt to an agent session's agent.
+    /// Send a prompt now or schedule it for later.
     Prompt {
         /// Acp session id.
         session: String,
         /// Prompt text. Pass `-` to read from stdin.
         text: String,
+        /// Schedule after a delay such as 90s, 15m, or 1h30m.
+        #[arg(long, value_name = "DURATION", conflicts_with = "at")]
+        after: Option<String>,
+        /// Schedule at an RFC 3339 timestamp or local time such as 14:30 or 'Thu 14:30'.
+        #[arg(long, value_name = "TIME")]
+        at: Option<String>,
     },
+    /// List or cancel saved messages for a structured session.
+    #[command(subcommand)]
+    Scheduled(scheduled::ScheduledCommands),
     /// Set a config option (model, mode, effort, ...) on a running agent
     /// session. The agent's own option id is the config id, e.g.
     /// `reasoning_effort`. A rejection by the agent is reported in the
@@ -299,7 +310,10 @@ pub async fn run(command: AcpCommands) -> Result<()> {
             role,
         } => history(&session, since, json, last, &role).await,
         AcpCommands::Status { session, json } => status(&session, json).await,
-        AcpCommands::Prompt { session, text } => prompt(&session, &text).await,
+        AcpCommands::Prompt { session, text, after, at } => {
+            prompt(&session, &text, after.as_deref(), at.as_deref()).await
+        }
+        AcpCommands::Scheduled(command) => scheduled::run(command).await,
         AcpCommands::SetOption {
             session,
             config_id,
@@ -1219,8 +1233,11 @@ async fn status(session: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-async fn prompt(session: &str, text: &str) -> Result<()> {
+async fn prompt(session: &str, text: &str, after: Option<&str>, at: Option<&str>) -> Result<()> {
     let body = read_text_arg(text)?;
+    if after.is_some() || at.is_some() {
+        return scheduled::schedule(session, &body, after, at).await;
+    }
     let endpoint = require_daemon().await?;
     let client = HttpClient::new(endpoint)?;
     client

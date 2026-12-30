@@ -133,6 +133,17 @@ Open the arrow beside **Send** in the web composer to save a text message for la
 
 Saved messages appear above the composer. You can edit the text or change its send time, cancel the message, or use **Send now** to make it due immediately. A due message starts its own turn once the agent is idle. If the Daemon was down, it picks up due messages when it comes back. A stopped session must be started again before it can send. If delivery was interrupted and could not be confirmed, check the transcript before retrying.
 
+From the CLI, use the structured session ID and the message ID printed when you schedule it.
+
+```sh
+aoe acp prompt <session> "Review the latest results" --after 15m
+aoe acp prompt <session> "Review the latest results" --at 'Thu 14:30'
+aoe acp scheduled list <session>
+aoe acp scheduled cancel <session> <id>
+```
+
+`--at` also accepts an RFC 3339 timestamp with an offset or a local time such as `14:30`. Local times use the CLI's time zone. A local time that passed less than an hour ago is refused. Otherwise, AoE uses the next occurrence, skipping clock times that do not occur when clocks move forward. Use `aoe acp scheduled list <session> --json` for the saved rows with UTC timestamps.
+
 ## Stopping a turn
 
 While a turn runs, the composer shows **Stop**, which sends a graceful cancel; the spinner switches to **Stopping...** with a countdown to the escalation deadline. Some tools (a monitor or `until` loop, a long blocking command) do not honor a graceful cancel, and a **Force stop** button then appears beside the spinner. Clicking **Stop** a second time always escalates too, without waiting for the server to confirm the first cancel, so the button is always a working escape.

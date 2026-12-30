@@ -1461,6 +1461,10 @@ fn prompt_refusal(id: &str, error: PromptSubmitError) -> CallToolResult {
             tool_error("send_failed", e.to_string())
         }
         PromptSubmitError::InvalidPromptId(message) => tool_error("invalid_request", message),
+        PromptSubmitError::Turn(SendTurnError::AdmissionClosed) => tool_error(
+            "busy",
+            "AoE is about to restart. The prompt was not sent; send it again in a minute",
+        ),
         PromptSubmitError::Turn(e @ SendTurnError::PromptReceipt { .. }) => {
             tool_error("send_failed", e.to_string())
         }

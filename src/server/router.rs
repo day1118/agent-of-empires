@@ -462,6 +462,14 @@ pub(super) fn build_router(state: Arc<AppState>) -> Router {
             post(api::report_replaced_binary),
         )
         .route("/api/daemon/restart", post(api::restart_daemon))
+        .route(
+            "/api/daemon/restart-reservation",
+            post(api::reserve_restart),
+        )
+        .route(
+            "/api/daemon/restart-reservation/{id}",
+            delete(api::release_restart_reservation),
+        )
         .route("/api/tips", get(api::get_tips))
         .route(
             "/api/tips/show",

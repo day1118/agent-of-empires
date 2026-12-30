@@ -94,6 +94,14 @@ fn before_start_hook_failed_queued(message: &str, queued_id: &str) -> Response {
         .into_response()
 }
 
+fn admission_closed() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        "AoE is about to restart, so your message was not sent. Send it again in a minute.",
+    )
+        .into_response()
+}
+
 /// 409 for an MCP send that found the row ignored under the instance lock. A
 /// person's send clears Ignore instead.
 fn ignored_refused() -> Response {
@@ -255,6 +263,7 @@ pub async fn acp_prompt(
                 (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
             }
             SendTurnError::Send(e) => supervisor_error_response("prompt failed", &e),
+            SendTurnError::AdmissionClosed => admission_closed(),
         },
     }
 }
@@ -397,6 +406,12 @@ async fn submit_prompt_locked(
             return Err(PromptSubmitError::QueuedPromptChanged);
         }
     }
+    // Before the wake, which can start a worker. Held through the send.
+    let _admission = state
+        .session_service
+        .admission
+        .admit()
+        .map_err(|_| PromptSubmitError::Turn(SendTurnError::AdmissionClosed))?;
     let touch = if req.refuse_if_ignored {
         state
             .session_service
@@ -830,6 +845,9 @@ pub async fn acp_prompt_diff_comments(
         return session_not_found();
     };
     let submission = Arc::new(submission);
+    let Ok(_admission) = state.session_service.admission.admit() else {
+        return admission_closed();
+    };
     let woke_idle_dormant = match state
         .session_service
         .touch_and_wake_on_prompt(&id, false)

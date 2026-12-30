@@ -1564,6 +1564,33 @@ and `null` before. It has:
   while a restart runs, and once the reported binary is gone or changed on disk.
   A Client offers the restart only when `can_restart` is true.
 
+## POST /api/daemon/restart-reservation
+
+Prototype. Closes turn admission for a planned restart, for at most 120 seconds.
+Only a local peer may call it; others get `403 local_owner_required`. The Daemon
+closes admission, then checks every structured Session for a running turn or
+background agent, and keeps admission closed only if it finds none. While it is
+closed, a prompt from any surface and a plugin turn are refused before they wake
+or start anything, and queued and scheduled prompts wait. Logins, reads,
+WebSocket reconnects and cancellation stay available.
+
+- `200` with `reservation_id`, `expires_in_secs`, and `guarded`, `unguarded` and
+  `unobserved` lists naming the entry points that do and do not take admission
+  and the work the check cannot see. `restart_permitted` stays `false` while
+  either of the last two lists is not empty, so a controller must not treat the
+  reservation as permission to stop the Daemon.
+- `409` with `refused` (`already_reserved`, `handoff_in_flight`, `busy`, or `lapsed` when the
+  check outlasted the reservation) and
+  `busy_sessions`. Admission stays open.
+
+A refused prompt answers `503` and is not kept; the sender sends it again.
+
+## DELETE /api/daemon/restart-reservation/{id}
+
+Reopens admission if `id` holds it, answering `{"released": true}`. Any other id,
+including one from an earlier Daemon process or a reservation that lapsed,
+answers `{"released": false}` and changes nothing. Local peers only.
+
 ## POST /api/sessions/restart-all
 
 Restarts the eligible Terminal sessions in one profile. Omit `profile` to use

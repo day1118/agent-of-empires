@@ -310,9 +310,12 @@ pub async fn run(command: AcpCommands) -> Result<()> {
             role,
         } => history(&session, since, json, last, &role).await,
         AcpCommands::Status { session, json } => status(&session, json).await,
-        AcpCommands::Prompt { session, text, after, at } => {
-            prompt(&session, &text, after.as_deref(), at.as_deref()).await
-        }
+        AcpCommands::Prompt {
+            session,
+            text,
+            after,
+            at,
+        } => prompt(&session, &text, after.as_deref(), at.as_deref()).await,
         AcpCommands::Scheduled(command) => scheduled::run(command).await,
         AcpCommands::SetOption {
             session,

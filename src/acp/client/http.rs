@@ -103,6 +103,13 @@ pub enum PromptReplayOutcome {
     DeliveryUnknown,
 }
 
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+pub struct ScheduledPromptRow {
+    #[serde(flatten)]
+    pub prompt: crate::session::ScheduledPrompt,
+    pub automatic_wake_paused: bool,
+}
+
 /// Page size requested by [`HttpClient::replay_paged`]. Stays at or
 /// under the server's `MAX_REPLAY_PAGE` so it is never clamped down.
 pub const REPLAY_PAGE_SIZE: u64 = 1000;
@@ -151,6 +158,12 @@ pub enum HttpError {
     AcpWorkerRetirementPending,
     #[error("structured view session {0} not found on the daemon, or the daemon predates cancelling a named turn; check the id or restart it with `aoe serve --restart`")]
     NamedCancelNotFound(String),
+    #[error("Could not find the structured session or saved message. Check the session or message ID and confirm that the Daemon runs AoE 1.31.0 or later.")]
+    ScheduledPromptsNotFound,
+    #[error("This Daemon does not provide the saved-message API. Check that it runs AoE 1.31.0 or later.")]
+    ScheduledPromptsUnsupported,
+    #[error("The Daemon's saved-message response was unexpected. Check the CLI and Daemon versions.")]
+    ScheduledPromptsUnexpectedReply,
     #[error("approval already resolved")]
     ApprovalGone,
     #[error("daemon is read-only (started with --read-only); request refused")]
@@ -593,6 +606,69 @@ impl HttpClient {
         let res = self.execute(request).await?;
         let res = check_status(res, session_id)?;
         Ok(crate::daemon::decode_json::<PromptDispatchWire>(res).await?)
+    }
+
+    pub async fn scheduled_prompts(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<ScheduledPromptRow>, HttpError> {
+        let response = self.scheduled_prompts_request(session_id, None).await?;
+        crate::daemon::decode_json(response)
+            .await
+            .map_err(|error| match error {
+                crate::daemon::DaemonClientError::AuthenticatedDecode => {
+                    HttpError::ScheduledPromptsUnexpectedReply
+                }
+                other => other.into(),
+            })
+    }
+
+    pub async fn update_scheduled_prompts(
+        &self,
+        session_id: &str,
+        body: &serde_json::Value,
+    ) -> Result<(), HttpError> {
+        self.scheduled_prompts_request(session_id, Some(body))
+            .await
+            .map(|_| ())
+    }
+
+    async fn scheduled_prompts_request(
+        &self,
+        session_id: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<reqwest::Response, HttpError> {
+        let url = format!(
+            "{}/api/sessions/{}/acp/scheduled-prompts",
+            self.endpoint.base_url,
+            path_segment(session_id)?
+        );
+        let response = self
+            .execute_elevated(|| match body {
+                Some(body) => self.http.post(&url).json(body),
+                None => self.http.get(&url),
+            })
+            .await?;
+        match response.status() {
+            StatusCode::NOT_FOUND => return Err(HttpError::ScheduledPromptsNotFound),
+            StatusCode::METHOD_NOT_ALLOWED => return Err(HttpError::ScheduledPromptsUnsupported),
+            status if !status.is_success() => {
+                let error = status_error(&response, None, false);
+                return Err(brief_server_error(error, response).await);
+            }
+            _ => {}
+        }
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .map(str::trim);
+        match content_type {
+            Some("application/json") => Ok(response),
+            Some("text/html") if body.is_none() => Err(HttpError::ScheduledPromptsUnsupported),
+            _ => Err(HttpError::ScheduledPromptsUnexpectedReply),
+        }
     }
 
     /// Types `message` into a terminal session's pane. `no_revive` fails loud on a dead pane.

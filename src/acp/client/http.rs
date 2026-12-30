@@ -162,7 +162,9 @@ pub enum HttpError {
     ScheduledPromptsNotFound,
     #[error("This Daemon does not provide the saved-message API. Check that it runs AoE 1.31.0 or later.")]
     ScheduledPromptsUnsupported,
-    #[error("The Daemon's saved-message response was unexpected. Check the CLI and Daemon versions.")]
+    #[error(
+        "The Daemon's saved-message response was unexpected. Check the CLI and Daemon versions."
+    )]
     ScheduledPromptsUnexpectedReply,
     #[error("approval already resolved")]
     ApprovalGone,

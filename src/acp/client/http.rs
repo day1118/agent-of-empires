@@ -644,9 +644,13 @@ impl HttpClient {
         let body = serde_json::json!({
             "action": "create", "id": id, "text": text, "due_at": due_at, "retry": retry
         });
-        let response = self.scheduled_prompts_request(session_id, Some(&body)).await?;
+        let response = self
+            .scheduled_prompts_request(session_id, Some(&body))
+            .await?;
         let rows: Vec<Deadline> = crate::daemon::decode_json(response).await?;
-        Ok(rows.iter().any(|row| row.id == id && row.due_at == Some(due_at)))
+        Ok(rows
+            .iter()
+            .any(|row| row.id == id && row.due_at == Some(due_at)))
     }
 
     pub async fn update_scheduled_prompts(

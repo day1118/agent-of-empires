@@ -65,7 +65,13 @@ pub(crate) fn classify_rate_limit_error(
     let Some(data) = &err.data else {
         return classify_rate_limit_from_message(&err.message, captured, now);
     };
-    let kind = data.get("errorKind")?.as_str()?;
+    let kind = if let Some(kind) = data.get("errorKind") {
+        kind.as_str()?
+    } else if data.get("codexErrorInfo")?.as_str()? == "usageLimitExceeded" {
+        "rate_limit"
+    } else {
+        return None;
+    };
     let kind = *ACCOUNT_LIMIT_KINDS.iter().find(|k| **k == kind)?;
     Some(limit_info(&err.message, kind, captured, now))
 }

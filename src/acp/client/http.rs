@@ -626,6 +626,29 @@ impl HttpClient {
             })
     }
 
+    /// Returns whether the acknowledged prompt is still listed at the requested time.
+    pub async fn save_scheduled_prompt(
+        &self,
+        session_id: &str,
+        id: &str,
+        text: &str,
+        due_at: crate::time::Timestamp,
+        retry: bool,
+    ) -> Result<bool, HttpError> {
+        #[derive(serde::Deserialize)]
+        struct Deadline {
+            id: String,
+            due_at: Option<crate::time::Timestamp>,
+        }
+
+        let body = serde_json::json!({
+            "action": "create", "id": id, "text": text, "due_at": due_at, "retry": retry
+        });
+        let response = self.scheduled_prompts_request(session_id, Some(&body)).await?;
+        let rows: Vec<Deadline> = crate::daemon::decode_json(response).await?;
+        Ok(rows.iter().any(|row| row.id == id && row.due_at == Some(due_at)))
+    }
+
     pub async fn update_scheduled_prompts(
         &self,
         session_id: &str,

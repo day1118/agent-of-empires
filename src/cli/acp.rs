@@ -176,10 +176,12 @@ pub enum AcpCommands {
         session: String,
         /// Prompt text. Pass `-` to read from stdin.
         text: String,
-        /// Schedule after a delay such as 90s, 15m, or 1h30m.
+        /// Schedule after a delay such as 90s, 15m, or 1h30m. This machine
+        /// computes the due time, so remote use requires synchronized clocks.
         #[arg(long, value_name = "DURATION", conflicts_with = "at")]
         after: Option<String>,
-        /// Schedule at an RFC 3339 timestamp or local time such as 14:30 or 'Thu 14:30'.
+        /// Schedule at an exact instant using RFC 3339 with an offset, or at
+        /// a local time such as 14:30 or 'Thu 14:30'.
         #[arg(long, value_name = "TIME")]
         at: Option<String>,
     },
@@ -1634,9 +1636,10 @@ async fn status(session: &str, json: bool) -> Result<()> {
 }
 
 async fn prompt(session: &str, text: &str, after: Option<&str>, at: Option<&str>) -> Result<()> {
+    let timing = scheduled::Timing::parse(after, at, crate::time::Timestamp::now())?;
     let body = read_text_arg(text)?;
-    if after.is_some() || at.is_some() {
-        return scheduled::schedule(session, &body, after, at).await;
+    if let Some(timing) = timing {
+        return scheduled::schedule(session, &body, timing).await;
     }
     let endpoint = require_daemon().await?;
     let client = HttpClient::new(endpoint)?;

@@ -31,28 +31,38 @@ pub enum ScheduledCommands {
     },
 }
 
-pub(super) async fn schedule(
-    session: &str,
-    text: &str,
-    after: Option<&str>,
-    at: Option<&str>,
-) -> Result<()> {
-    let now = Timestamp::now();
-    let due = if let Some(after) = after {
-        parse_after(after, now)?
-    } else if let Some(at) = at {
-        parse_at(at, now, TimeZone::try_system().ok().as_ref())?
-    } else {
-        bail!("Specify --after or --at.");
-    };
+pub(super) enum Timing {
+    After(Duration),
+    At(Timestamp),
+}
+
+impl Timing {
+    pub(super) fn parse(after: Option<&str>, at: Option<&str>, now: Timestamp) -> Result<Option<Self>> {
+        if let Some(after) = after {
+            return Ok(Some(Self::After(parse_after(after, now)?)));
+        }
+        at.map(|at| parse_at(at, now, TimeZone::try_system().ok().as_ref()).map(Self::At))
+            .transpose()
+    }
+
+    fn due_at(self, now: Timestamp) -> Result<Timestamp> {
+        match self {
+            Self::After(delay) => now.checked_add(delay).context("The delay is too long."),
+            Self::At(due) => future_time(due, now),
+        }
+    }
+}
+
+pub(super) async fn schedule(session: &str, text: &str, timing: Timing) -> Result<()> {
+    let due = timing.due_at(Timestamp::now())?;
     ensure!(!text.trim().is_empty(), "The message is empty.");
     let client = HttpClient::new(require_daemon().await?)?;
     let id = uuid::Uuid::new_v4().to_string();
-    save(&client, session, &id, text, due).await?;
-    println!(
-        "Scheduled {id} for {}.",
-        local_due(due, &TimeZone::system())
-    );
+    if save(&client, session, &id, text, due).await? {
+        println!("Scheduled {id} for {}.", local_due(due, &TimeZone::system()));
+    } else {
+        println!("The save of {id} was acknowledged. The message may already have been sent, cancelled, or rescheduled. Check the conversation and saved messages.");
+    }
     Ok(())
 }
 
@@ -87,20 +97,17 @@ async fn save(
     id: &str,
     text: &str,
     due: Timestamp,
-) -> Result<()> {
-    let body =
-        |retry| json!({"action": "create", "id": id, "text": text, "due_at": due, "retry": retry});
-    match client.update_scheduled_prompts(session, &body(false)).await {
-        Ok(()) => return Ok(()),
+) -> Result<bool> {
+    match client.save_scheduled_prompt(session, id, text, due, false).await {
+        Ok(pending) => return Ok(pending),
         Err(error) if save_unconfirmed(&error) => {}
         Err(error) => return Err(error.into()),
     }
-    client.update_scheduled_prompts(session, &body(true))
+    client.save_scheduled_prompt(session, id, text, due, true)
         .await
         .with_context(|| format!(
             "Could not confirm the save of {id}. Run `aoe acp scheduled list {session}` and check the conversation before scheduling again."
-        ))?;
-    Ok(())
+        ))
 }
 
 fn save_unconfirmed(error: &HttpError) -> bool {
@@ -113,7 +120,8 @@ fn save_unconfirmed(error: &HttpError) -> bool {
         | HttpError::Daemon(
             DaemonClientError::Transport
             | DaemonClientError::Timeout
-            | DaemonClientError::UnixTransport,
+            | DaemonClientError::UnixTransport
+            | DaemonClientError::AuthenticatedDecode,
         ) => true,
         _ => false,
     }
@@ -152,7 +160,8 @@ fn local_due(due: Timestamp, zone: &TimeZone) -> String {
     )
 }
 
-fn parse_after(text: &str, now: Timestamp) -> Result<Timestamp> {
+fn parse_after(text: &str, now: Timestamp) -> Result<Duration> {
+    const INVALID_DURATION: &str = "Use a duration such as 90s, 15m, or 1h30m.";
     let mut total = 0i64;
     for part in text.split_inclusive(|c: char| !c.is_ascii_digit()) {
         let scale = match part.as_bytes().last() {
@@ -160,11 +169,12 @@ fn parse_after(text: &str, now: Timestamp) -> Result<Timestamp> {
             Some(b'm') => 60,
             Some(b'h') => 60 * 60,
             Some(b'd') => 24 * 60 * 60,
-            _ => bail!("Use a duration such as 90s, 15m, or 1h30m."),
+            _ => bail!(INVALID_DURATION),
         };
         let seconds = part[..part.len() - 1]
             .parse::<i64>()
-            .context("Use a duration such as 90s, 15m, or 1h30m.")?
+            .ok()
+            .context(INVALID_DURATION)?
             .checked_mul(scale)
             .context("The delay is too long.")?;
         total = total
@@ -172,8 +182,9 @@ fn parse_after(text: &str, now: Timestamp) -> Result<Timestamp> {
             .context("The delay is too long.")?;
     }
     ensure!(total > 0, "The delay must be greater than zero.");
-    now.checked_add(Duration::seconds(total))
-        .context("The delay is too long.")
+    let delay = Duration::seconds(total);
+    ensure!(delay <= Timestamp::MAX - now, "The delay is too long.");
+    Ok(delay)
 }
 
 fn future_time(due: Timestamp, now: Timestamp) -> Result<Timestamp> {
@@ -293,57 +304,65 @@ mod tests {
                 .contains("just passed"));
         }
         assert!(parse_at("2026-12-30T13:00:00Z", now, Some(&zone)).is_err());
-        assert_eq!(
-            parse_after("1h30m", now).unwrap(),
-            timestamp("2026-12-30T14:45:00Z")
-        );
+        let timing = Timing::parse(Some("1h30m"), None, now).unwrap().unwrap();
+        let after_input = timestamp("2026-12-31T00:20:00+11:00");
+        assert_eq!(timing.due_at(after_input).unwrap(), timestamp("2026-12-30T14:50:00Z"));
         for invalid in ["0s", "90", "1h30", "999999999999999999h"] {
             assert!(parse_after(invalid, now).is_err(), "{invalid}");
         }
+        assert_eq!(
+            format!("{:#}", parse_after("soon", now).unwrap_err()),
+            "Use a duration such as 90s, 15m, or 1h30m."
+        );
     }
 
     #[tokio::test]
     async fn retries_an_unconfirmed_save_with_the_same_fields() {
-        use axum::{
-            response::{Html, IntoResponse},
-            routing::{get, post},
-            Json, Router,
-        };
+        use axum::{extract::State, response::IntoResponse, routing::post, Json, Router};
         use reqwest::StatusCode;
         use serde_json::Value;
         use std::sync::{Arc, Mutex};
 
         let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
-        let handler_seen = Arc::clone(&seen);
         let app = Router::new()
             .route(
-                "/api/sessions/old/acp/scheduled-prompts",
-                get(|| async { Html("<!doctype html>") }),
-            )
-            .route(
                 "/api/sessions/test/acp/scheduled-prompts",
-                post(move |Json(body): Json<Value>| {
-                    let handler_seen = Arc::clone(&handler_seen);
-                    async move {
-                        let mut requests = handler_seen.lock().unwrap();
-                        requests.push(body);
-                        if requests.len() == 1 {
-                            (StatusCode::BAD_GATEWAY, "").into_response()
-                        } else {
-                            Json(json!({"future_schema": []})).into_response()
-                        }
+                post(|State(requests): State<Arc<Mutex<Vec<Value>>>>, Json(body): Json<Value>| async move {
+                    let mut requests = requests.lock().unwrap();
+                    requests.push(body);
+                    if requests.len() == 1 {
+                        return StatusCode::BAD_GATEWAY.into_response();
                     }
+                    Json(json!([{"id": "another-id", "text": "held", "due_at": null, "automatic_wake_paused": false}])).into_response()
                 }),
-            );
+            )
+            .with_state(Arc::clone(&seen));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let endpoint = crate::daemon::DaemonEndpoint::new(url, None, crate::daemon::Source::Env);
         let client = HttpClient::new(endpoint).unwrap();
         let due = Timestamp::parse_rfc3339("2027-01-01T01:30:00Z").unwrap();
-        save(&client, "test", "test-id", "hello", due)
-            .await
-            .unwrap();
+        assert!(!save(&client, "test", "test-id", "hello", due).await.unwrap());
+        server.abort();
+        let expected = |retry| json!({"action": "create", "id": "test-id", "text": "hello", "due_at": due, "retry": retry});
+        assert_eq!(*seen.lock().unwrap(), [expected(false), expected(true)]);
+    }
+
+    #[tokio::test]
+    async fn reports_missing_sessions_and_older_daemons() {
+        use axum::{response::Html, routing::get, Router};
+
+        let app = Router::new()
+            .route(
+                "/api/sessions/old/acp/scheduled-prompts",
+                get(|| async { Html("<!doctype html>") }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let endpoint = crate::daemon::DaemonEndpoint::new(url, None, crate::daemon::Source::Env);
+        let client = HttpClient::new(endpoint).unwrap();
         for (session, expected) in [
             ("missing", "Check the session or message ID"),
             ("old", "does not provide the saved-message API"),
@@ -358,9 +377,5 @@ mod tests {
             Err(HttpError::ScheduledPromptsUnsupported)
         ));
         server.abort();
-        let requests = seen.lock().unwrap();
-        let first = json!({"action": "create", "id": "test-id", "text": "hello", "due_at": due, "retry": false});
-        let second = json!({"action": "create", "id": "test-id", "text": "hello", "due_at": due, "retry": true});
-        assert_eq!(*requests, [first, second]);
     }
 }

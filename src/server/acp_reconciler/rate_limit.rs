@@ -1657,6 +1657,89 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
+    async fn scheduled_codex_quota_refusal_replays_the_interrupted_turn_once() {
+        use crate::server::session_service::ScheduledPromptAction;
+
+        with_managed(|scope| {
+            Box::pin(async move {
+                let mut live =
+                    managed_control_session(scope, "scheduled-quota", "codex", None).await;
+                let id = live.id().to_owned();
+                let service = &live.state.session_service;
+                let prompt = "Run the nightly task";
+                enable_auto_resume(true);
+                service
+                    .update_scheduled_prompt(
+                        &id,
+                        ScheduledPromptAction::Create {
+                            id: "nightly".into(),
+                            text: prompt.into(),
+                            due_at: Some(Timestamp::now()),
+                            retry: false,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                service.drain_scheduled_prompt(&id).await;
+                let request = live.next_prompt().await;
+                assert_eq!(request["params"]["prompt"][0]["text"], prompt);
+                live.native
+                    .send(serde_json::json!({
+                        "jsonrpc": "2.0", "id": request["id"],
+                        "error": {"code": -32603, "message": "Internal error",
+                            "data": {"codexErrorInfo": "usageLimitExceeded", "message": "Usage limit reached"}}
+                    }))
+                    .await;
+                tokio::time::timeout(Duration::from_secs(10), async {
+                    loop {
+                        if let Event::Stopped { reason, .. } =
+                            live.client.next_event().await.unwrap()
+                        {
+                            assert_eq!(reason, "rate_limited");
+                            break;
+                        }
+                    }
+                })
+                .await
+                .expect("scheduled turn reaches a terminal state");
+                assert_eq!(known_park(&live.state, &id).info.unwrap().resets_at, None);
+
+                let store_path = live
+                    .state
+                    .acp_event_store
+                    .test_conn()
+                    .path()
+                    .map(std::path::PathBuf::from)
+                    .unwrap();
+                let reopened =
+                    crate::acp::event_store::EventStore::open(&store_path, 0, Default::default())
+                        .unwrap();
+                assert_eq!(
+                    reopened.rate_limited_turn_prompt(&id).unwrap(),
+                    Known(Some((prompt.into(), Vec::new())))
+                );
+
+                live.make_quota_due();
+                let frontier = live.state.acp_event_store.highest_seq(&id).unwrap();
+                let mut attempted = HashSet::new();
+                reap_rate_limit_resumes(&live.state, &mut attempted, &HashSet::new()).await;
+                settle_delivery(&live.state, &id).await;
+                let replay = live.next_prompt().await;
+                assert_eq!(replay["params"]["prompt"][0]["text"], prompt);
+                live.finish_prompt(&replay, None).await;
+                reap_rate_limit_resumes(&live.state, &mut attempted, &HashSet::new()).await;
+                live.state.session_service.drain_scheduled_prompt(&id).await;
+                assert_eq!(
+                    delivered_prompts(&live.state, &id, frontier),
+                    vec![(prompt.into(), true)]
+                );
+            })
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
     async fn rate_limit_reap_resumes_below_the_cap_and_parks_at_it() {
         with_managed(|scope| {
             Box::pin(async move {

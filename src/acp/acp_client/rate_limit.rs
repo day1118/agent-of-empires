@@ -646,6 +646,33 @@ mod tests {
     }
 
     #[test]
+    fn codex_usage_limit_uses_only_a_reported_reset() {
+        let usage_limit = err(
+            "Internal error",
+            Some(json!({
+                "codexErrorInfo": "usageLimitExceeded",
+                "message": "You've hit your usage limit. Try again at 5:28 AM."
+            })),
+        );
+        let non_quota = err(
+            "Internal error",
+            Some(json!({"codexErrorInfo": "contextWindowExceeded"})),
+        );
+        assert!(classify_rate_limit_error(&non_quota, None, now()).is_none());
+        let info = classify_rate_limit_error(&usage_limit, None, now()).expect("usage limit");
+        assert_eq!(info.kind, "rate_limit");
+        assert_eq!(info.resets_at, None);
+
+        let captured = CapturedReset {
+            window: "five_hour".into(),
+            resets_at: utc("2026-11-16T12:00:00Z"),
+        };
+        let info = classify_rate_limit_error(&usage_limit, Some(&captured), now()).unwrap();
+        assert_eq!(info.kind, captured.window);
+        assert_eq!(info.resets_at, captured.resets_at);
+    }
+
+    #[test]
     fn agent_turn_text_parks_only_a_lone_limit_sentence() {
         use crate::acp::Event;
         let chunk = |text: &str| Event::AgentMessageChunk {

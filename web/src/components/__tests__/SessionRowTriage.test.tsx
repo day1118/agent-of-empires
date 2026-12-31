@@ -90,6 +90,36 @@ describe("SessionRow subagents", () => {
 });
 
 describe("SessionRow chips", () => {
+  it("shows saved messages across a workspace alongside its usage-limit park", () => {
+    vi.useFakeTimers();
+    try {
+      const sessions = [
+        makeSession({
+          id: "a",
+          rate_limit: { status: "limited", kind: "usage", resets_at: null },
+          scheduled_prompts: { held: 1, timed: 0, unconfirmed: 0 },
+        }),
+        makeSession({
+          id: "b",
+          scheduled_prompts: {
+            held: 0,
+            timed: 2,
+            unconfirmed: 1,
+            next_due_at: new Date(Date.now() + 1000).toISOString(),
+          },
+        }),
+      ];
+      renderRow(makeWorkspace("w", sessions, { branch: "feat" }));
+      expect(screen.getByTitle("Rate-limited")).not.toBeNull();
+      const clock = screen.getByRole("img", { name: /Saved messages/ });
+      expect(clock.getAttribute("aria-label")).toMatch(/1 held · 2 scheduled · next .* · 1 delivery unconfirmed/);
+      act(() => vi.advanceTimersByTime(1000));
+      expect(clock.getAttribute("aria-label")).toContain("2 scheduled · next message due");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows the snooze remaining time and the payload rate-limit park", () => {
     renderRow(ws({ snoozed_until: inMinutes(90) }));
     expect(label("Snoozed")!.textContent).toMatch(/1h/);

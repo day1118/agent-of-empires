@@ -1,9 +1,11 @@
 //! Backend conversion to wire responses and per-request config resolution.
 
 use super::*;
+use crate::daemon::ScheduledPromptSummary;
 use crate::session::config::FileRead as Fingerprint;
 use crate::session::config::StructuredView;
 use crate::session::projection::SessionProjection;
+use crate::session::ScheduledPrompt;
 use crate::time::Timestamp;
 
 /// Convert session facts without runtime snapshots.
@@ -218,6 +220,7 @@ pub(super) fn session_response_from_instance_with_plan(
         rate_limit_failover_to: None,
         rate_limit_pool_exhausted: None,
         queued_count: inst.queued_prompts.len(),
+        scheduled_prompts: summarize_scheduled_prompts(&inst.scheduled_prompts),
         // Overlaid in list_sessions; single-session responses omit it.
         queue_reason: None,
         // Registry ACP capability (built-in or plugin) resolves here. Custom agents depend
@@ -307,6 +310,58 @@ pub(super) fn session_response_from_instance_with_plan(
         subagents: Vec::new(),
         subagents_total: 0,
     }
+}
+
+fn summarize_scheduled_prompts(prompts: &[ScheduledPrompt]) -> Option<ScheduledPromptSummary> {
+    if prompts.is_empty() {
+        return None;
+    }
+    let mut summary = ScheduledPromptSummary {
+        held: 0,
+        timed: 0,
+        unconfirmed: 0,
+        next_due_at: None,
+    };
+    for prompt in prompts {
+        match (prompt.delivery_started, prompt.due_at) {
+            (true, _) => summary.unconfirmed += 1,
+            (false, None) => summary.held += 1,
+            (false, Some(due_at)) => {
+                summary.timed += 1;
+                summary.next_due_at =
+                    Some(summary.next_due_at.map_or(due_at, |next| next.min(due_at)));
+            }
+        }
+    }
+    Some(summary)
+}
+
+#[cfg(test)]
+#[test]
+fn scheduled_summary_excludes_unconfirmed_deliveries_from_the_deadline() {
+    let prompt = |due_at, delivery_started| ScheduledPrompt {
+        id: String::new(),
+        text: String::new(),
+        due_at,
+        delivery_started,
+        delivery_attempt: None,
+    };
+    let next = Timestamp::from_unix_secs(2).unwrap();
+    assert!(summarize_scheduled_prompts(&[]).is_none());
+    assert_eq!(
+        summarize_scheduled_prompts(&[
+            prompt(None, false),
+            prompt(Timestamp::from_unix_secs(3), false),
+            prompt(Some(next), false),
+            prompt(Timestamp::from_unix_secs(1), true),
+        ]),
+        Some(ScheduledPromptSummary {
+            held: 1,
+            timed: 2,
+            unconfirmed: 1,
+            next_due_at: Some(next),
+        }),
+    );
 }
 
 /// Clients poll the Session list every few seconds, so a probe is reused

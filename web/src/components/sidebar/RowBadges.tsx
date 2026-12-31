@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Archive, ExternalLink, Hourglass, Moon, Pencil, Sparkles, WrenchOff } from "lucide-react";
+import { Archive, Clock, ExternalLink, Hourglass, Moon, Pencil, Sparkles, WrenchOff } from "lucide-react";
 import type { SessionResponse, SubagentSummary, Workspace } from "../../lib/types";
 import { useHasDraftForSessions } from "../../lib/acpDrafts";
 import { useQueuedCounts } from "../../hooks/useAcpQueueCount";
@@ -17,6 +17,7 @@ import type { RowModel, SubagentGroup } from "./rowModel";
 const CHIP = "inline-flex shrink-0 items-center rounded border px-1 py-0 md:text-meta max-md:text-[12px]";
 const MUTED = "border-surface-700/40 bg-surface-800/40 font-mono font-medium text-text-dim";
 const AMBER = "border-amber-700/40 bg-amber-950/30 font-medium text-amber-300";
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 function Chip({
   title,
@@ -63,7 +64,7 @@ function WakeupCountdown({ wakeAt, reason }: { wakeAt: string; reason: string | 
   );
 }
 
-function RateLimitBadge({ sessions }: { sessions: SessionResponse[] }) {
+function RateLimitBadge({ sessions, compact }: { sessions: SessionResponse[]; compact: boolean }) {
   const rateLimited = useMemo(() => summarizeRateLimits(sessions), [sessions]);
   if (!rateLimited) return null;
   const reset = rateLimited.resetsAt ? new Date(rateLimited.resetsAt) : null;
@@ -79,9 +80,68 @@ function RateLimitBadge({ sessions }: { sessions: SessionResponse[] }) {
       className={`${CHIP} gap-0.5 border-orange-700/40 bg-orange-950/30 font-mono font-medium text-orange-300`}
     >
       <Hourglass className="h-3 w-3" />
-      {rateLimited.count > 1 && <span className="tabular-nums">{rateLimited.count}</span>}
-      {resetLabel && <span>{resetLabel}</span>}
+      {!compact && rateLimited.count > 1 && <span className="hidden tabular-nums md:inline">{rateLimited.count}</span>}
+      {!compact && resetLabel && <span className="hidden md:inline">{resetLabel}</span>}
     </Chip>
+  );
+}
+
+function SavedMessageBadge({ sessions }: { sessions: SessionResponse[] }) {
+  let held = 0;
+  let timed = 0;
+  let unconfirmed = 0;
+  let nextDueAt = Infinity;
+  for (const { scheduled_prompts: saved } of sessions) {
+    if (!saved) continue;
+    held += saved.held;
+    timed += saved.timed;
+    unconfirmed += saved.unconfirmed;
+    if (saved.next_due_at) {
+      const dueAt = Date.parse(saved.next_due_at);
+      if (Number.isFinite(dueAt)) nextDueAt = Math.min(nextDueAt, dueAt);
+    }
+  }
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!Number.isFinite(nextDueAt) || nextDueAt <= now) return;
+    const delay = Math.min(MAX_TIMER_DELAY_MS, Math.max(0, nextDueAt - Date.now()));
+    const timer = setTimeout(() => setNow(Date.now()), delay);
+    return () => clearTimeout(timer);
+  }, [nextDueAt, now]);
+  if (!held && !timed && !unconfirmed) return null;
+
+  const next = Number.isFinite(nextDueAt)
+    ? nextDueAt <= now
+      ? "next message due"
+      : `next ${new Date(nextDueAt).toLocaleString(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "numeric",
+          minute: "2-digit",
+        })}`
+    : null;
+  const details = [
+    held && `${held} held`,
+    timed && `${timed} scheduled`,
+    next,
+    unconfirmed && `${unconfirmed} delivery unconfirmed`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const label = `Saved messages · ${details}`;
+  return (
+    <span role="img" aria-label={label} title={label} className={`${CHIP} ${MUTED}`}>
+      <Clock aria-hidden="true" className="h-3 w-3" />
+    </span>
+  );
+}
+
+export function RowMessageBadges({ sessions, compact = false }: { sessions: SessionResponse[]; compact?: boolean }) {
+  return (
+    <>
+      <RateLimitBadge sessions={sessions} compact={compact} />
+      <SavedMessageBadge sessions={sessions} />
+    </>
   );
 }
 
@@ -154,7 +214,7 @@ export function RowTrailingBadges({ workspace, model }: { workspace: Workspace; 
         </span>
       )}
       {queuedCount > 0 && <QueuedChip sessions={workspace.sessions} counts={queuedCounts} total={queuedCount} />}
-      <RateLimitBadge sessions={workspace.sessions} />
+      <RowMessageBadges sessions={workspace.sessions} />
       {workspace.sessions.some((s) => s.created_without_setup) && (
         // Visually hidden text, not aria-label: a generic span can't be named.
         <span title="Created without setup" className={`${CHIP} ${MUTED}`}>

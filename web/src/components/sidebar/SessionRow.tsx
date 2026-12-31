@@ -24,7 +24,7 @@ import { glyphTooltip } from "../../lib/statusLegend";
 import { StatusGlyph } from "../StatusGlyph";
 import { Tooltip } from "../Tooltip";
 import { useContextMenu } from "../useContextMenu";
-import { GroupExpandToggle, RowSubRows, RowTrailingBadges } from "./RowBadges";
+import { GroupExpandToggle, RowMessageBadges, RowSubRows, RowTrailingBadges } from "./RowBadges";
 import { subagentSummaryId } from "./format";
 import { NAV_ITEM, onSidebarArrowKey } from "./keyboardNav";
 import { SessionActionsMenu, type SessionActionHandlers, type SessionMenuState } from "./SessionActions";
@@ -344,6 +344,7 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
                   <span className={`sr-only ${statusWaiting ? "max-md:hidden" : ""}`}>, waiting for you</span>
                 )}
                 {!compact && <RowTrailingBadges workspace={workspace} model={model} />}
+                {compact && <RowMessageBadges sessions={workspace.sessions} compact />}
                 {!compact && (
                   <GroupExpandToggle
                     count={workspace.sessions.length}

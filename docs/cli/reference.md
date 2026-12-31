@@ -2413,8 +2413,8 @@ Send a prompt now or schedule it for later
 
 ###### **Options:**
 
-* `--after <DURATION>` — Schedule after a delay such as 90s, 15m, or 1h30m
-* `--at <TIME>` — Schedule at an RFC 3339 timestamp or local time such as 14:30 or 'Thu 14:30'
+* `--after <DURATION>` — Schedule after a delay such as 90s, 15m, or 1h30m. This machine computes the due time, so remote use requires synchronized clocks
+* `--at <TIME>` — Schedule at an exact instant using RFC 3339 with an offset, or at a local time such as 14:30 or 'Thu 14:30'
 
 
 

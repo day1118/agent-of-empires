@@ -80,8 +80,8 @@ function RateLimitBadge({ sessions, compact }: { sessions: SessionResponse[]; co
       className={`${CHIP} gap-0.5 border-orange-700/40 bg-orange-950/30 font-mono font-medium text-orange-300`}
     >
       <Hourglass className="h-3 w-3" />
-      {!compact && rateLimited.count > 1 && <span className="hidden tabular-nums md:inline">{rateLimited.count}</span>}
-      {!compact && resetLabel && <span className="hidden md:inline">{resetLabel}</span>}
+      {!compact && rateLimited.count > 1 && <span className="tabular-nums">{rateLimited.count}</span>}
+      {!compact && resetLabel && <span>{resetLabel}</span>}
     </Chip>
   );
 }

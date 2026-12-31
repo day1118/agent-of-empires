@@ -29,6 +29,7 @@ export function SendLaterMenu({
   save,
   attachments,
   retry,
+  reportedResetAt,
 }: {
   disabled: boolean;
   pending: boolean;
@@ -36,10 +37,13 @@ export function SendLaterMenu({
   attachments: boolean;
   /** An earlier save whose outcome is unknown; only it can be retried. */
   retry?: { dueAt: string | null };
+  reportedResetAt?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(false);
   const [when, setWhen] = useState("");
+  // The picker only shows local minutes. Keep the exact instant until the user edits it.
+  const [pickedResetAt, setPickedResetAt] = useState<string>();
   const [invalid, setInvalid] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -48,6 +52,10 @@ export function SendLaterMenu({
     setOpen(false);
     setCustom(false);
     setInvalid("");
+    if (pickedResetAt) {
+      setPickedResetAt(undefined);
+      setWhen("");
+    }
   }
   function close() {
     dismiss();
@@ -67,7 +75,7 @@ export function SendLaterMenu({
   }
 
   function scheduleCustom() {
-    const deadline = futureDeadline(when, Date.now());
+    const deadline = futureDeadline(pickedResetAt ?? when, Date.now());
     if ("error" in deadline) {
       refreshClock();
       setInvalid(deadline.error);
@@ -122,9 +130,18 @@ export function SendLaterMenu({
               custom={custom}
               toggleCustom={() => setCustom(!custom)}
               when={when}
+              deadline={pickedResetAt ?? when}
               setWhen={(value) => {
                 setWhen(value);
+                setPickedResetAt(undefined);
                 setInvalid("");
+              }}
+              reportedResetAt={reportedResetAt}
+              pickReset={(resetAt) => {
+                setPickedResetAt(resetAt);
+                setWhen(localDateTime(resetAt));
+                setInvalid("");
+                setCustom(true);
               }}
               invalid={invalid}
               scheduleCustom={scheduleCustom}
@@ -142,7 +159,10 @@ function SendLaterChoices({
   custom,
   toggleCustom,
   when,
+  deadline,
   setWhen,
+  reportedResetAt,
+  pickReset,
   invalid,
   scheduleCustom,
 }: {
@@ -151,11 +171,15 @@ function SendLaterChoices({
   custom: boolean;
   toggleCustom: () => void;
   when: string;
+  deadline: string;
   setWhen: (value: string) => void;
+  reportedResetAt?: string;
+  pickReset: (resetAt: string) => void;
   invalid: string;
   scheduleCustom: () => void;
 }) {
   const now = useNow();
+  const reset = new Date(reportedResetAt ?? "");
   return (
     <>
       <button type="button" className={MENU_ITEM} disabled={pending} onClick={() => void submit(null)}>
@@ -177,6 +201,12 @@ function SendLaterChoices({
           </button>
         );
       })}
+      {reportedResetAt && reset.getTime() > now && (
+        <button type="button" className={MENU_ITEM} disabled={pending} onClick={() => pickReset(reportedResetAt)}>
+          <span>Use reported reset time</span>
+          <span className="ml-auto text-xs text-text-dim">{formatTime(reset)}</span>
+        </button>
+      )}
       <button type="button" className={MENU_ITEM} disabled={pending} onClick={toggleCustom}>
         Pick a time…
       </button>
@@ -189,6 +219,7 @@ function SendLaterChoices({
             value={when}
             onChange={(event) => setWhen(event.target.value)}
           />
+          <p className="text-meta text-secondary">This time stays fixed. A usage-limit pause may delay sending.</p>
           {invalid && (
             <p role="alert" className="text-xs text-status-error">
               {invalid}
@@ -197,7 +228,7 @@ function SendLaterChoices({
           <button
             type="button"
             className={BUTTON_PRIMARY_SM}
-            disabled={pending || !(new Date(when).getTime() > now)}
+            disabled={pending || !(new Date(deadline).getTime() > now)}
             onClick={scheduleCustom}
           >
             Schedule message

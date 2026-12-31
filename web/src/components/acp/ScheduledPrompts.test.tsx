@@ -7,9 +7,18 @@ import { ScheduledPromptRows, SendLaterMenu } from "./ScheduledPrompts";
 const START = new Date("2026-03-01T10:00:00Z").getTime();
 const MINUTE = 60_000;
 
-function renderMenu(retry?: { dueAt: string | null }) {
+function renderMenu(retry?: { dueAt: string | null }, reportedResetAt?: string) {
   const save = vi.fn(async (_dueAt: string | null) => true);
-  render(<SendLaterMenu disabled={false} pending={false} attachments={false} save={save} retry={retry} />);
+  render(
+    <SendLaterMenu
+      disabled={false}
+      pending={false}
+      attachments={false}
+      save={save}
+      retry={retry}
+      reportedResetAt={reportedResetAt}
+    />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Send options" }));
   return save;
 }
@@ -53,6 +62,24 @@ describe("SendLaterMenu", () => {
     expect(save).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toBe("Choose a time in the future.");
   });
+
+  it("prefills the picker and saves the exact reported instant on confirmation", async () => {
+    const reset = new Date(START + MINUTE + 30_000);
+    const save = renderMenu(undefined, reset.toISOString());
+    fireEvent.click(screen.getByRole("button", { name: /Use reported reset time/ }));
+    expect((screen.getByLabelText("Send date and time") as HTMLInputElement).value).toBe(localInput(reset.getTime()));
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Schedule message" })));
+    expect(save).toHaveBeenCalledWith(reset.toISOString());
+  });
+
+  it.each([undefined, "unknown", new Date(START).toISOString()])(
+    "hides the reported reset shortcut for %s",
+    (reportedResetAt) => {
+      renderMenu(undefined, reportedResetAt);
+      expect(screen.queryByRole("button", { name: /Use reported reset time/ })).toBeNull();
+    },
+  );
 
   it("offers only the original save while its outcome is unknown", () => {
     const dueAt = new Date(START - 5 * MINUTE).toISOString();

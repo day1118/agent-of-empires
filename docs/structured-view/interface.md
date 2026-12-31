@@ -131,6 +131,8 @@ Click a queued row to edit it inline (on a touch-only device, tap it, then ✓ t
 
 Open the arrow beside **Send** in the web composer to save a text message for later. Choose a delay or **Pick a time…** to set a send time, or **Hold for later** to save it without a deadline. The Daemon stores the message against this session and can send it with the browser closed. On a phone the arrow shows only while no turn runs, since **Stop** and the microphone fill the row then.
 
+When this session is paused at a usage limit with a reported future reset, **Use reported reset time** fills in the time picker. Confirm or edit the time to save it. The saved time stays fixed, and a usage-limit pause may delay sending.
+
 Saved messages appear above the composer. You can edit the text or change its send time, cancel the message, or use **Send now** to make it due immediately. A due message starts its own turn once the agent is idle. If the Daemon was down, it picks up due messages when it comes back. A stopped session must be started again before it can send. If delivery was interrupted and could not be confirmed, check the transcript before retrying.
 
 ## Stopping a turn

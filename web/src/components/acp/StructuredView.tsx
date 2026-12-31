@@ -754,6 +754,8 @@ function ComposerDock({
     [sessionId, agentDefaultsHref, onOpenSettings, currentAgent],
   );
   const scheduled = useScheduledPrompts(sessionId, view.active !== false);
+  const parkedLimit = state.rateLimitParked ? state.rateLimit : null;
+  const reportedResetAt = parkedLimit?.kind === "billing_error" ? undefined : (parkedLimit?.resets_at ?? undefined);
   const serverDown = useServerDown();
   const { reason } = session;
   const blockedReason = reason?.blocking ? reason.text : null;
@@ -938,6 +940,7 @@ function ComposerDock({
           queuedPrompts={state.queuedPrompts}
           editQueuedPrompt={ctx.editQueuedPrompt}
           scheduled={scheduled}
+          reportedResetAt={reportedResetAt}
           modelDefault={modelDefault}
           dictationOff={collapsible && collapsed}
           sessionTitle={view.sessionTitle?.(sessionId)}

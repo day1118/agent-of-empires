@@ -151,6 +151,7 @@ interface Props {
   /** The composer is folded away. */
   dictationOff?: boolean;
   scheduled?: ReturnType<typeof useScheduledPrompts>;
+  reportedResetAt?: string;
 }
 
 const STOP_AND_SAVE = "Stop and save";
@@ -903,6 +904,7 @@ export function Composer(props: Props) {
                     pending={scheduled.pending}
                     attachments={props.pendingAttachments.length > 0}
                     save={saveForLater}
+                    reportedResetAt={props.reportedResetAt}
                     retry={scheduleAttempt ? { dueAt: scheduleAttempt.dueAt } : undefined}
                   />
                 )}

@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import type { RateLimitInfo } from "../../lib/acpTypes";
 import { BUTTON_GHOST_SM, BUTTON_PRIMARY_SM, INPUT, MENU, MENU_ITEM } from "../../lib/surfaces";
 
 import { useOutsideDismiss } from "../useOutsideDismiss";
@@ -12,6 +13,14 @@ const presets = [
   { minutes: 60, label: "1 hour" },
   { minutes: 120, label: "2 hours" },
 ];
+
+const RESET_MARGIN_MS = 60_000;
+const resetLabels = new Map([
+  ["five_hour", "5h"],
+  ["seven_day", "Weekly"],
+  ["seven_day_opus", "Weekly Opus"],
+  ["seven_day_sonnet", "Weekly Sonnet"],
+]);
 
 function localDateTime(value: string | null): string {
   if (!value) return "";
@@ -29,7 +38,7 @@ export function SendLaterMenu({
   save,
   attachments,
   retry,
-  reportedResetAt,
+  parkedLimit,
 }: {
   disabled: boolean;
   pending: boolean;
@@ -37,13 +46,11 @@ export function SendLaterMenu({
   attachments: boolean;
   /** An earlier save whose outcome is unknown; only it can be retried. */
   retry?: { dueAt: string | null };
-  reportedResetAt?: string;
+  parkedLimit?: RateLimitInfo | null;
 }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(false);
   const [when, setWhen] = useState("");
-  // The picker only shows local minutes. Keep the exact instant until the user edits it.
-  const [pickedResetAt, setPickedResetAt] = useState<string>();
   const [invalid, setInvalid] = useState("");
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -52,10 +59,6 @@ export function SendLaterMenu({
     setOpen(false);
     setCustom(false);
     setInvalid("");
-    if (pickedResetAt) {
-      setPickedResetAt(undefined);
-      setWhen("");
-    }
   }
   function close() {
     dismiss();
@@ -75,7 +78,7 @@ export function SendLaterMenu({
   }
 
   function scheduleCustom() {
-    const deadline = futureDeadline(pickedResetAt ?? when, Date.now());
+    const deadline = futureDeadline(when, Date.now());
     if ("error" in deadline) {
       refreshClock();
       setInvalid(deadline.error);
@@ -130,19 +133,11 @@ export function SendLaterMenu({
               custom={custom}
               toggleCustom={() => setCustom(!custom)}
               when={when}
-              deadline={pickedResetAt ?? when}
               setWhen={(value) => {
                 setWhen(value);
-                setPickedResetAt(undefined);
                 setInvalid("");
               }}
-              reportedResetAt={reportedResetAt}
-              pickReset={(resetAt) => {
-                setPickedResetAt(resetAt);
-                setWhen(localDateTime(resetAt));
-                setInvalid("");
-                setCustom(true);
-              }}
+              parkedLimit={parkedLimit}
               invalid={invalid}
               scheduleCustom={scheduleCustom}
             />
@@ -159,10 +154,8 @@ function SendLaterChoices({
   custom,
   toggleCustom,
   when,
-  deadline,
   setWhen,
-  reportedResetAt,
-  pickReset,
+  parkedLimit,
   invalid,
   scheduleCustom,
 }: {
@@ -171,15 +164,15 @@ function SendLaterChoices({
   custom: boolean;
   toggleCustom: () => void;
   when: string;
-  deadline: string;
   setWhen: (value: string) => void;
-  reportedResetAt?: string;
-  pickReset: (resetAt: string) => void;
+  parkedLimit?: RateLimitInfo | null;
   invalid: string;
   scheduleCustom: () => void;
 }) {
   const now = useNow();
-  const reset = new Date(reportedResetAt ?? "");
+  const resetAt = Date.parse(parkedLimit?.resets_at ?? "");
+  const resetDue = new Date(resetAt + RESET_MARGIN_MS);
+  const limitLabel = resetLabels.get(parkedLimit?.kind ?? "");
   return (
     <>
       <button type="button" className={MENU_ITEM} disabled={pending} onClick={() => void submit(null)}>
@@ -201,10 +194,21 @@ function SendLaterChoices({
           </button>
         );
       })}
-      {reportedResetAt && reset.getTime() > now && (
-        <button type="button" className={MENU_ITEM} disabled={pending} onClick={() => pickReset(reportedResetAt)}>
-          <span>Use reported reset time</span>
-          <span className="ml-auto text-xs text-text-dim">{formatTime(reset)}</span>
+      {parkedLimit?.kind !== "billing_error" && resetAt > now && (
+        <button
+          type="button"
+          className={`${MENU_ITEM} whitespace-nowrap`}
+          disabled={pending}
+          onClick={() => {
+            if (resetAt > Date.now()) void submit(resetDue.toISOString());
+            else refreshClock();
+          }}
+        >
+          <span>After reset</span>
+          <span className="ml-auto text-xs text-text-dim">
+            {limitLabel ? `${limitLabel} · ` : ""}
+            {formatTime(resetDue)}
+          </span>
         </button>
       )}
       <button type="button" className={MENU_ITEM} disabled={pending} onClick={toggleCustom}>
@@ -228,7 +232,7 @@ function SendLaterChoices({
           <button
             type="button"
             className={BUTTON_PRIMARY_SM}
-            disabled={pending || !(new Date(deadline).getTime() > now)}
+            disabled={pending || !(new Date(when).getTime() > now)}
             onClick={scheduleCustom}
           >
             Schedule message

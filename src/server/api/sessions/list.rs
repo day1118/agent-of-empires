@@ -1767,6 +1767,7 @@ mod workspace_ordering_tests {
             rate_limit_failover_to: None,
             rate_limit_pool_exhausted: None,
             queued_count: 0,
+            scheduled_prompts: None,
             queue_reason: None,
             acp_capable: false,
             acp_session_id: None,

@@ -2509,6 +2509,15 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ScheduledPromptSummary {
+    pub held: usize,
+    pub timed: usize,
+    pub unconfirmed: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_due_at: Option<crate::time::Timestamp>,
+}
+
 /// One session from the daemon. Only `id` is required when decoding.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionResponse {
@@ -2820,6 +2829,9 @@ pub struct SessionResponse {
     /// can still show them.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub queued_count: usize,
+    /// Saved messages outside the ordinary queue. Absent when none are saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_prompts: Option<ScheduledPromptSummary>,
     /// What the queue is waiting on, as a prompt sent now would be told. Absent when the
     /// queue is empty or nothing holds it. Set by the list handler.
     #[serde(default, skip_serializing_if = "Option::is_none")]

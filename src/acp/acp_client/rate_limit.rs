@@ -55,8 +55,33 @@ fn flattened_error(message: &str) -> Option<(&str, String)> {
     ))
 }
 
-/// A captured rejected-window epoch is the authority on the reset; without one
-/// the reset and window come from the status text (`refine_from_status`).
+/// ACP's "Quota exceeded".
+const QUOTA_EXCEEDED: agent_client_protocol::ErrorCode =
+    agent_client_protocol::ErrorCode::new(-32003);
+
+/// The limit an ACP quota error names. Without a pool it is a spend cap, or another agent's
+/// own use of the code, and stays a plain error.
+fn quota_exceeded(
+    err: &agent_client_protocol::Error,
+    now: crate::time::Timestamp,
+) -> Option<CapturedReset> {
+    let data = err.data.as_ref()?;
+    if err.code != QUOTA_EXCEEDED || !data.get("poolId")?.is_string() {
+        return None;
+    }
+    let resets_at = data
+        .get("resetsAt")
+        .and_then(|at| crate::time::Timestamp::parse_rfc3339(at.as_str()?).ok())
+        .filter(|at| *at > now);
+    Some(CapturedReset {
+        window: String::new(),
+        resets_at,
+    })
+}
+
+/// The later of a captured rejected window and a quota error's own reset is the authority
+/// on the reset; without either, the reset and window come from the status text
+/// (`refine_from_status`).
 pub(crate) fn classify_rate_limit_error(
     err: &agent_client_protocol::Error,
     captured: Option<&CapturedReset>,
@@ -65,15 +90,21 @@ pub(crate) fn classify_rate_limit_error(
     let Some(data) = &err.data else {
         return classify_rate_limit_from_message(&err.message, captured, now);
     };
+    let quota = quota_exceeded(err, now);
     let kind = if let Some(kind) = data.get("errorKind") {
         kind.as_str()?
-    } else if data.get("codexErrorInfo")?.as_str()? == "usageLimitExceeded" {
+    } else if quota.is_some() || data.get("codexErrorInfo")?.as_str()? == "usageLimitExceeded" {
         "rate_limit"
     } else {
         return None;
     };
     let kind = *ACCOUNT_LIMIT_KINDS.iter().find(|k| **k == kind)?;
-    Some(limit_info(&err.message, kind, captured, now))
+    // On a tie the captured window wins, because it has a name.
+    let latest = [quota.as_ref(), captured]
+        .into_iter()
+        .flatten()
+        .max_by_key(|limit| limit.resets_at);
+    Some(limit_info(&err.message, kind, latest, now))
 }
 
 /// Fallback for an outer error that kept only the serialized `errorKind`.

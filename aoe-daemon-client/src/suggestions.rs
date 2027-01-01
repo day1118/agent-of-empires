@@ -7,7 +7,7 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use serde::Deserialize;
 
-use super::{DaemonClient, DaemonClientError, DEFAULT_TIMEOUT};
+use super::{DaemonClient, DaemonClientError};
 
 /// `POST /api/suggestions/start` answers after the create, which can take
 /// minutes for a sandbox; `POST /api/sessions` waits as long.
@@ -249,10 +249,7 @@ impl DaemonClient {
         for (name, value) in &self.credentials {
             request = request.header(name.clone(), value.clone());
         }
-        let mut request = request.build().map_err(|_| DaemonClientError::Transport)?;
-        if request.timeout().is_none() {
-            *request.timeout_mut() = Some(DEFAULT_TIMEOUT);
-        }
+        let request = request.build().map_err(|_| DaemonClientError::Transport)?;
         self.execute(request, None).await
     }
 

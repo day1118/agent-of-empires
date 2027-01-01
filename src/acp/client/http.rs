@@ -1415,24 +1415,22 @@ impl HttpClient {
         force_session: bool,
     ) -> Result<crate::daemon::DaemonClient, HttpError> {
         let base_url = &self.endpoint.base_url;
-        if let Some(unix) = self.endpoint.unix_transport() {
-            return Ok(crate::daemon::DaemonClient::new_unix(unix.clone())?);
+        if self.endpoint.unix_transport().is_some() {
+            return Ok(self.endpoint.daemon_client()?);
         }
-        match self.credential(force_session) {
-            Credential::Bearer => Ok(crate::daemon::DaemonClient::new(
-                base_url,
-                self.endpoint.bearer_token(),
-            )?),
-            Credential::None => Ok(crate::daemon::DaemonClient::new(base_url, None)?),
+        let client = match self.credential(force_session) {
+            Credential::Bearer => return Ok(self.endpoint.daemon_client()?),
+            Credential::None => crate::daemon::DaemonClient::new(base_url, None)?,
             Credential::Session => {
                 let session = self.ensure_passphrase_session().await?;
-                Ok(crate::daemon::DaemonClient::with_session(
+                crate::daemon::DaemonClient::with_session(
                     base_url,
                     &session.cookie,
                     &session.binding_secret,
-                )?)
+                )?
             }
-        }
+        };
+        Ok(client.with_patience(self.endpoint.patience()))
     }
 
     async fn list_sessions_once(
@@ -1709,10 +1707,20 @@ impl HttpClient {
         force_session: bool,
     ) -> Result<reqwest::Response, HttpError> {
         self.attach_credential(&mut request, force_session).await?;
+        let patience = self.endpoint.patience();
+        Ok(patience
+            .send(request, |request| self.attempt(request))
+            .await?)
+    }
+
+    async fn attempt(
+        &self,
+        request: reqwest::Request,
+    ) -> Result<reqwest::Response, crate::daemon::DaemonClientError> {
         if let Some(unix) = self.endpoint.unix_transport() {
-            return Ok(unix.execute(request, None).await?);
+            return unix.execute(request, None).await;
         }
-        Ok(crate::daemon::transport::execute(&self.http, request).await?)
+        crate::daemon::transport::execute(&self.http, request).await
     }
 
     fn credential(&self, force_session: bool) -> Credential {

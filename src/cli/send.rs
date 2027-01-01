@@ -83,6 +83,12 @@ pub(super) async fn resolve_profile(client: &HttpClient, profile: &str) -> Resul
 
 /// The client carries only a validated refusal code, so the wording lives here.
 fn refusal(error: HttpError, identifier: &str) -> anyhow::Error {
+    if matches!(&error, HttpError::Daemon(error) if error.timed_out()) {
+        return anyhow::anyhow!(
+            "The AoE server did not answer in time. Your message may have arrived. Check the \
+             conversation before you send it again."
+        );
+    }
     let HttpError::Server { body, .. } = &error else {
         return error.into();
     };

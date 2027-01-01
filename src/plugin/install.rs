@@ -704,6 +704,7 @@ pub fn web_toggle_error(error: anyhow::Error) -> anyhow::Error {
             DaemonClientError::UnixTransport
                 | DaemonClientError::Transport
                 | DaemonClientError::Timeout
+                | DaemonClientError::Unanswered
         ) || matches!(error, DaemonClientError::Status { status, .. } if *status == reqwest::StatusCode::NOT_FOUND)
     };
     let recoverable = error.chain().any(|cause| {

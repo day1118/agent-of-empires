@@ -1778,6 +1778,7 @@ pub(crate) struct LocalAutostartDisabled;
 pub(crate) async fn ensure_local_daemon(
     native_profile: Option<&str>,
     allow_start: bool,
+    patience: crate::daemon::Patience,
 ) -> Result<(crate::daemon::DaemonEndpoint, Option<u32>)> {
     use clap::Parser;
     let transaction = crate::daemon::lifecycle::Transaction::acquire().await?;
@@ -1840,11 +1841,16 @@ pub(crate) async fn ensure_local_daemon(
         })?;
         daemon_pid()
     } else {
+        // Other commands need this lock, and a command may wait minutes for a slow Daemon.
+        if matches!(patience, crate::daemon::Patience::Command(_)) {
+            drop(transaction);
+        }
         None
     };
     let endpoint = crate::acp::client::discovery::local_unix_endpoint(
         crate::daemon::host_transport::local_socket_path()?,
-    );
+    )
+    .with_patience(patience);
     let client = endpoint.daemon_client()?;
     if let Some(profile) = native_profile {
         crate::daemon::local_runtime_ready(&client, (!profile.is_empty()).then_some(profile))

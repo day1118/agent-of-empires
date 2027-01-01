@@ -4,7 +4,7 @@ use thiserror::Error;
 
 use super::discovery::{discover, discover_env, DiscoveryError};
 use super::http::HttpError;
-use crate::daemon::DaemonEndpoint;
+use crate::daemon::{DaemonEndpoint, Patience};
 
 #[derive(Debug, Error)]
 pub enum ManagerError {
@@ -22,12 +22,20 @@ pub enum ManagerError {
         "could not start a local aoe daemon: {0}\n\nStart one by hand with `aoe serve --core-only`, or attach to an existing remote daemon with:\n  AOE_DAEMON_URL=<url> AOE_DAEMON_TOKEN=<token> aoe …"
     )]
     AutostartFailed(String),
+    #[error("The AoE server is running but did not answer in time. It may be busy. Nothing was sent or changed. Try again in a moment.")]
+    NotAnswering,
 }
 
 /// Check the selected endpoint without spawning or changing exposure.
 pub async fn locate_daemon() -> Result<DaemonEndpoint, ManagerError> {
+    locate_daemon_with(Patience::default()).await
+}
+
+pub async fn locate_daemon_with(patience: Patience) -> Result<DaemonEndpoint, ManagerError> {
     if discover_env().is_some() {
-        let endpoint = discover().map_err(|_| ManagerError::EnvOverrideUnreachable)?;
+        let endpoint = discover()
+            .map_err(|_| ManagerError::EnvOverrideUnreachable)?
+            .with_patience(patience);
         let client = super::HttpClient::new(endpoint.clone())
             .map_err(|_| ManagerError::EnvOverrideUnreachable)?;
         return match client.health_check().await {
@@ -36,12 +44,14 @@ pub async fn locate_daemon() -> Result<DaemonEndpoint, ManagerError> {
             Err(_) => Err(ManagerError::EnvOverrideUnreachable),
         };
     }
-    let endpoint = discover().map_err(ManagerError::NoDaemonRunning)?;
+    let endpoint = discover()
+        .map_err(ManagerError::NoDaemonRunning)?
+        .with_patience(patience);
     let client = super::HttpClient::new(endpoint.clone())
         .map_err(|_| ManagerError::NoDaemonRunning(DiscoveryError::Unreachable))?;
-    client
-        .health_check()
-        .await
-        .map_err(|_| ManagerError::NoDaemonRunning(DiscoveryError::Unreachable))?;
+    client.health_check().await.map_err(|error| match error {
+        HttpError::Daemon(error) if error.timed_out() => ManagerError::NotAnswering,
+        _ => ManagerError::NoDaemonRunning(DiscoveryError::Unreachable),
+    })?;
     Ok(endpoint)
 }

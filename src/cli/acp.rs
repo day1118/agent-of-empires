@@ -89,7 +89,7 @@ pub enum AcpCommands {
         /// Refuses if the Daemon cannot verify and take ownership of the exact worker.
         /// The stop continues if the CLI disconnects, but forced Daemon exit can interrupt it.
         /// Renaming or deleting the worker's profile waits while the stop settles.
-        /// A profile request can time out after 15 seconds and still run later on the Daemon.
+        /// A profile request can time out after 2 minutes and still run later on the Daemon.
         /// Check its outcome before retrying.
         /// Mutually exclusive with `--all`.
         session: Option<String>,
@@ -468,9 +468,8 @@ fn report_prune(outcome: &PruneHistoryOutcome) -> Result<()> {
 
 fn prune_plan_error(error: DaemonClientError) -> anyhow::Error {
     let failed = match &error {
-        DaemonClientError::Timeout => true,
         DaemonClientError::Status { status, .. } => status.is_server_error(),
-        _ => false,
+        error => error.timed_out(),
     };
     if failed {
         anyhow::anyhow!(

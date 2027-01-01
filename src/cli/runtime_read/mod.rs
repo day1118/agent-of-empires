@@ -144,9 +144,16 @@ pub(crate) struct ReadFailure {
     exact: Option<String>,
     attempt_close: bool,
     boundary: DiscoveryBoundary,
+    /// The Daemon took longer than the attempt allowed.
+    timed_out: bool,
 }
 
 impl ReadFailure {
+    fn timed_out(mut self) -> Self {
+        self.timed_out = true;
+        self
+    }
+
     pub(crate) fn pre(code: &'static str) -> Self {
         Self::refusal(code, 2, false)
     }
@@ -182,6 +189,7 @@ impl ReadFailure {
             exact: None,
             attempt_close,
             boundary: DiscoveryBoundary::Refused,
+            timed_out: false,
         }
     }
 
@@ -234,12 +242,34 @@ pub fn read_request_source(cli: &Cli) -> ReadRequestSource {
 
 /// Read an already published endpoint without acquiring or starting a Daemon.
 pub async fn attempt(command: ScopedCommand<'_>, source: &ReadRequestSource) -> ReadOutcome {
-    finish(execute_inner(command, source).await, source).await
+    let result = execute_inner(command, source, CONNECTION_BUDGET).await;
+    finish(result, source).await
 }
 
-/// Acquire a local Daemon only after definitive absence, then read it once.
+async fn execute(
+    command: ScopedCommand<'_>,
+    source: &ReadRequestSource,
+) -> Result<render::Projection, ReadFailure> {
+    super::daemon_start::read_patiently(
+        |error: &ReadFailure| error.timed_out,
+        |budget| execute_inner(command, source, budget),
+    )
+    .await
+    .map_err(|mut error| {
+        if error.timed_out {
+            error.exact = Some(format!(
+                "daemon read: {}\n{}\n",
+                error.code,
+                crate::daemon::DaemonClientError::Unanswered
+            ));
+        }
+        error
+    })
+}
+
+/// Acquire a local Daemon only after definitive absence, then read it.
 pub async fn run(command: ScopedCommand<'_>, source: &ReadRequestSource) -> ReadOutcome {
-    let result = execute_inner(command, source).await;
+    let result = execute(command, source).await;
     let result = match result {
         Err(error)
             if error.boundary == DiscoveryBoundary::LocalAbsent
@@ -266,7 +296,7 @@ async fn acquire_local_read(
                 format!("daemon read: unavailable\n{error}\n"),
             )
         })?;
-    execute_inner(command, source).await
+    execute(command, source).await
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -342,17 +372,17 @@ async fn finish(
 async fn execute_inner(
     command: ScopedCommand<'_>,
     source: &ReadRequestSource,
+    budget: std::time::Duration,
 ) -> Result<render::Projection, ReadFailure> {
     let endpoint = endpoint::select_endpoint(source)?;
-    let establishment_deadline = Instant::now() + CONNECTION_BUDGET;
+    let establishment_deadline = Instant::now() + budget;
     match endpoint {
         SelectedEndpoint::Local => {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             {
-                let _ = establishment_deadline;
                 let path = crate::daemon::host_transport::local_socket_path()
                     .map_err(|_| ReadFailure::pre("unavailable"))?;
-                execute_local_api(command, source, &path).await
+                execute_local_api(command, source, &path, establishment_deadline).await
             }
             #[cfg(not(any(target_os = "linux", target_os = "macos")))]
             {
@@ -391,8 +421,8 @@ async fn execute_local_api(
     command: ScopedCommand<'_>,
     source: &ReadRequestSource,
     path: &std::path::Path,
+    deadline: Instant,
 ) -> Result<render::Projection, ReadFailure> {
-    let deadline = Instant::now() + CONNECTION_BUDGET;
     let stream = tokio::time::timeout_at(deadline, async {
         let stream = crate::daemon::host_transport::connect_unix(path)
             .await
@@ -409,7 +439,7 @@ async fn execute_local_api(
             .map_err(map_upgrade_error)
     })
     .await
-    .map_err(|_| ReadFailure::pre("establishment_timeout"))??;
+    .map_err(|_| ReadFailure::pre("establishment_timeout").timed_out())??;
     let home = dirs::home_dir();
     exchange_stream(
         stream,
@@ -532,7 +562,7 @@ async fn upgrade_http(
             ),
         )
         .await
-        .map_err(|_| ReadFailure::post("unavailable"))?;
+        .map_err(|_| ReadFailure::post("unavailable").timed_out())?;
         match result {
             Ok((stream, _)) => return Ok(stream),
             Err(WsError::Http(response))
@@ -631,7 +661,7 @@ where
     .await
     {
         Ok(result) => result,
-        Err(_) => Err(ReadFailure::post("connection_closed")),
+        Err(_) => Err(ReadFailure::post("connection_closed").timed_out()),
     }
 }
 

@@ -926,6 +926,9 @@ The response is an object, not a bare array:
 ```
 
 - `sessions`: the session rows, in the daemon's canonical order.
+  Rows with saved messages include `scheduled_prompts` with `held`, `timed`,
+  and `unconfirmed` counts. `next_due_at` is the earliest deadline among the
+  timed messages whose delivery has yet to start, and is omitted if none exist.
 - `trashed_count`: the trashed rows in the whole snapshot, whatever `state`
   filtered out, so a client that lists without the trash can still show its
   size.

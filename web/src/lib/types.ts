@@ -174,6 +174,8 @@ export interface SessionResponse {
   rate_limit_pool_exhausted?: PoolExhausted;
   /** Messages on the Daemon's queue; absent when none. */
   queued_count?: number;
+  /** Saved messages outside the ordinary queue; absent when none are saved. */
+  scheduled_prompts?: { held: number; timed: number; unconfirmed: number; next_due_at?: string };
   /** What the Daemon's queue waits on, as a prompt sent now would be told. Only the list sets it. */
   queue_reason?: QueueReasonWire;
   smart_rename?: "inactive" | "pending" | "running";

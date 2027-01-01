@@ -1,14 +1,57 @@
 import { test, expect } from "./helpers/mockedTest";
 import { mockStaticApis } from "./helpers/apiMocks";
-import { sessionResponse } from "./helpers/sessions";
+import { sessionResponse, type SessionInput } from "./helpers/sessions";
+import { openMobileSidebar } from "./helpers/sidebar";
 import { Page } from "@playwright/test";
 
-interface MockSession {
+interface MockSession extends SessionInput {
   id: string;
   title: string;
   project_path: string;
   branch: string | null;
   status?: string;
+}
+
+for (const viewport of [
+  { name: "desktop", width: 1280, height: 800 },
+  { name: "phone", width: 390, height: 844 },
+]) {
+  test(`session clocks on ${viewport.name}`, async ({ page }, testInfo) => {
+    const now = new Date();
+    await page.clock.setFixedTime(now);
+    const at = (minutes: number) => new Date(now.getTime() + minutes * 60_000).toISOString();
+    const saved = (minutes: number) => ({ held: 0, timed: 1, unconfirmed: 0, next_due_at: at(minutes) });
+    const base = { project_path: "/tmp/release", branch: null };
+    await mockApis(page, [
+      { ...base, id: "message", title: "Message sooner", scheduled_prompts: saved(12), next_wakeup_at: at(25) },
+      { ...base, id: "wake", title: "Wake-up sooner", scheduled_prompts: saved(25), next_wakeup_at: at(8) },
+      { ...base, id: "held", title: "Held only", scheduled_prompts: { held: 1, timed: 0, unconfirmed: 0 } },
+      {
+        ...base,
+        id: "quota",
+        title: "Usage limit",
+        scheduled_prompts: saved(15),
+        rate_limit: { status: "limited", kind: "usage", resets_at: at(40) },
+      },
+    ]);
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.goto("/session/message");
+    if (viewport.name === "phone") await openMobileSidebar(page);
+    const sidebar = page.getByRole("navigation", { name: "Sessions sidebar" });
+    const clock = (title: string) =>
+      sidebar
+        .getByTestId("sidebar-session-row")
+        .filter({ hasText: title })
+        .getByRole("img", { name: /scheduled|held/ });
+    await expect(clock("Message sooner")).toHaveText("in 12m");
+    await expect(clock("Wake-up sooner")).toHaveText("in 8m");
+    await expect(clock("Held only")).toHaveAccessibleName("1 held");
+    await expect(clock("Usage limit")).toHaveText("");
+    await testInfo.attach(`session-clocks-${viewport.name}.png`, {
+      body: await sidebar.screenshot(),
+      contentType: "image/png",
+    });
+  });
 }
 
 async function mockApis(page: Page, sessions: MockSession[]) {

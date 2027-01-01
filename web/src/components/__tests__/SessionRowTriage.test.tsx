@@ -90,6 +90,41 @@ describe("SessionRow subagents", () => {
 });
 
 describe("SessionRow chips", () => {
+  it("counts down the earliest event across a workspace and keeps details beside the quota hourglass", () => {
+    vi.useFakeTimers();
+    try {
+      const [held, timed] = [
+        makeSession({
+          id: "a",
+          scheduled_prompts: { held: 1, timed: 0, unconfirmed: 0 },
+        }),
+        makeSession({
+          id: "b",
+          next_wakeup_at: new Date(Date.now() + 2000).toISOString(),
+          next_wakeup_reason: "Check staging",
+          scheduled_prompts: {
+            held: 0,
+            timed: 2,
+            unconfirmed: 1,
+            next_due_at: new Date(Date.now() + 1000).toISOString(),
+          },
+        }),
+      ];
+      const { rerenderRow } = renderRow(makeWorkspace("w", [held, timed], { branch: "feat" }));
+      const clock = screen.getByRole("img", { name: /2 scheduled.*Check staging.*1 held.*1 delivery unconfirmed/ });
+      expect(clock.textContent).toBe("in 1s");
+      act(() => vi.advanceTimersByTime(1000));
+      expect(clock.textContent).toBe("due");
+      const parked = { ...held, rate_limit: { status: "limited", kind: "usage", resets_at: null } };
+      rerenderRow(makeWorkspace("w", [parked, timed], { branch: "feat" }));
+      expect(screen.getByTitle("Rate-limited")).not.toBeNull();
+      expect(clock.textContent).toBe("");
+      expect(clock.getAttribute("aria-label")).toContain("(due)");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows the snooze remaining time and the payload rate-limit park", () => {
     renderRow(ws({ snoozed_until: inMinutes(90) }));
     expect(label("Snoozed")!.textContent).toMatch(/1h/);

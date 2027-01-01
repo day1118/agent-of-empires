@@ -599,7 +599,8 @@ pub async fn run(profile: &str, args: AddArgs) -> Result<()> {
     };
     let signal = tokio::signal::ctrl_c();
     tokio::pin!(signal);
-    let row = create_and_observe(&client, &body, &epoch, &key, signal.as_mut())
+    let repeatable = super::send::recognises_repeats(info.app_version.as_deref());
+    let row = create_and_observe(&client, &body, &epoch, &key, repeatable, signal.as_mut())
         .await
         .map_err(with_skip_hint)
         .map_err(|error| {
@@ -883,11 +884,14 @@ async fn await_launch<T>(
     }
 }
 
+/// Asks again with the same key if the Daemon's answer is lost and it is `repeatable`. The
+/// epoch keeps a repeat from reaching a restarted Daemon, which forgot failed creations.
 async fn create_and_observe(
     client: &DaemonClient,
     body: &CreateSessionBody,
     epoch: &str,
     key: &str,
+    repeatable: bool,
     mut signal: Pin<&mut impl Future<Output = std::io::Result<()>>>,
 ) -> Result<SessionResponse> {
     let create = client.create_session(body, epoch, crate::daemon::PromptOrigin::Cli);
@@ -897,25 +901,51 @@ async fn create_and_observe(
     tokio::pin!(observation);
     let deadline = tokio::time::sleep(std::time::Duration::from_secs(30 * 60));
     tokio::pin!(deadline);
+    let mut delays = crate::daemon::retry_delays().filter(|_| repeatable);
+    let pause = tokio::time::sleep(std::time::Duration::ZERO);
+    tokio::pin!(pause);
     let mut pending = true;
+    let mut paused = false;
+    let mut repeated = false;
     let mut cancel = false;
     loop {
         tokio::select! {
             result = &mut create, if pending => {
                 pending = false;
                 match result {
-                    Ok(receipt) if !cancel => return Ok(receipt.outcome),
-                    Ok(_) => bail!("Creation finished before cancellation; inspect request {key} before taking further action"),
+                    Ok(_) if cancel => bail!("Creation finished before cancellation; inspect request {key} before taking further action"),
+                    // A repeat is also answered with a Session whose creation failed halfway.
+                    Ok(receipt) if !repeated || creation_is_final(&receipt.outcome) => return Ok(receipt.outcome),
+                    Ok(_) => {}
+                    Err(error) if repeated && restarted(&error) => {}
                     Err(error) if definitive(&error) => return Err(error.into()),
-                    Err(error) => eprintln!("Creation reply unavailable ({error}); reconciling request {key}, never resubmitting"),
+                    Err(error) => {
+                        // One that used up its 30 minutes is not worth another 30.
+                        let lost = error.outcome_unknown() && !error.timed_out();
+                        if let Some(delay) = delays.next().filter(|_| lost && !cancel) {
+                            eprintln!("The AoE server's answer was lost. Checking, then asking again.");
+                            pause.as_mut().reset(tokio::time::Instant::now() + delay);
+                            paused = true;
+                        } else {
+                            eprintln!("Creation reply unavailable ({error}); reconciling request {key}, never resubmitting");
+                        }
+                    }
                 }
                 state.send_replace((cancel, true));
                 deadline.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_secs(30));
             }
             result = &mut observation => return result,
+            _ = &mut pause, if paused => {
+                paused = false;
+                repeated = true;
+                pending = true;
+                create.set(client.create_session(body, epoch, crate::daemon::PromptOrigin::Cli));
+                deadline.as_mut().reset(tokio::time::Instant::now() + std::time::Duration::from_secs(30 * 60));
+            }
             result = &mut signal, if !cancel => {
                 result.context("Failed to listen for cancellation")?;
                 cancel = true;
+                paused = false;
                 state.send_replace((true, !pending));
                 eprintln!("Cancelling creation {key}; waiting for the Daemon");
             }
@@ -959,13 +989,28 @@ async fn observe_creation(
         if !cancel && !reconcile {
             continue;
         }
-        let snapshot = client.runtime_snapshot(epoch).await
-            .with_context(|| format!("Creation outcome unknown for request {key}; do not create again without checking the Daemon"))?;
-        anyhow::ensure!(
-            snapshot.contents.health == RuntimeHealth::Healthy,
-            "Creation outcome unknown for request {key}; Daemon state is not healthy"
-        );
-        if let Some(row) = snapshot.contents.sessions.into_iter().find(|row| {
+        let sessions = match client.runtime_snapshot(epoch).await {
+            Ok(snapshot) => {
+                anyhow::ensure!(
+                    snapshot.contents.health == RuntimeHealth::Healthy,
+                    "Creation outcome unknown for request {key}; Daemon state is not healthy"
+                );
+                Ok(snapshot.contents.sessions)
+            }
+            // The Session may have been saved before the restart.
+            Err(error) if restarted(&error) => client
+                .list_sessions(Some(crate::session::SessionScope::All))
+                .await
+                .map(|listed| listed.sessions),
+            Err(error) => Err(error),
+        };
+        let sessions = match sessions {
+            // The caller's deadline bounds this.
+            Err(error) if error.outcome_unknown() => continue,
+            sessions => sessions
+                .with_context(|| format!("Creation outcome unknown for request {key}; do not create again without checking the Daemon"))?,
+        };
+        if let Some(row) = sessions.into_iter().find(|row| {
             row.idempotency_key.as_deref() == Some(key)
                 && Some(row.profile.as_str()) == body.profile.as_deref()
         }) {
@@ -1036,6 +1081,16 @@ fn with_create_branch_hint(error: anyhow::Error, existing_branch: Option<&str>) 
         }
         _ => error,
     }
+}
+
+fn restarted(error: &DaemonClientError) -> bool {
+    matches!(
+        error,
+        DaemonClientError::Status {
+            code: Some(crate::daemon::ApiErrorCode::RuntimeEpochMismatch),
+            ..
+        }
+    )
 }
 
 fn definitive(error: &DaemonClientError) -> bool {
@@ -1112,7 +1167,7 @@ mod tests {
             let request = tokio::spawn(async move {
                 let signal = std::future::pending::<std::io::Result<()>>();
                 tokio::pin!(signal);
-                create_and_observe(&client, &body, &epoch, key, signal.as_mut()).await
+                create_and_observe(&client, &body, &epoch, key, true, signal.as_mut()).await
             });
             let (id, release) =
                 tokio::time::timeout(std::time::Duration::from_secs(10), commits.recv())
@@ -1186,6 +1241,69 @@ mod tests {
                 }
             );
             assert_eq!(matching[0].lifecycle_reservation.is_some(), fail_write);
+        }
+    }
+
+    /// The first request is lost on its way to the Daemon, or its answer on the way back.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_lost_answer_still_creates_exactly_one_session() {
+        use crate::server::test_support as support;
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        for reaches_daemon in [false, true] {
+            let home = tempfile::TempDir::new_in(std::fs::canonicalize("/tmp").unwrap()).unwrap();
+            let _app = crate::session::test_support::isolate_app_dir_at(home.path());
+            std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            support::seed_instances_on_disk_for_test("test", Vec::new());
+            let hosts = vec!["localhost".into()];
+            let state = support::build_test_app_state_with_policy(vec![], hosts, vec![], None);
+            support::refresh_canonical_metadata_for_test(&state).await;
+            let creates = std::sync::Arc::new(AtomicUsize::new(0));
+            let seen = creates.clone();
+            let lossy = move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let create = request.method() == axum::http::Method::POST
+                    && request.uri().path() == "/api/sessions";
+                let lose = create && seen.fetch_add(1, Ordering::SeqCst) == 0;
+                async move {
+                    if lose {
+                        if reaches_daemon {
+                            next.run(request).await;
+                        }
+                        panic!("drop the connection without an answer");
+                    }
+                    next.run(request).await
+                }
+            };
+            let router = support::build_router_for_test(state.clone())
+                .layer(axum::middleware::from_fn(lossy));
+            let socket = home.path().join("daemon.sock");
+            let server = support::serve_owner_router_for_test(&socket, router).await;
+            let client = crate::daemon::local_unix_client(&socket).unwrap();
+            let epoch = client.runtime_info().await.unwrap().epoch;
+            let key = "cli-lost-answer";
+            let body: CreateSessionBody = serde_json::from_value(serde_json::json!({
+                "path": home.path(), "tool": "", "profile": "test", "title": "lost answer",
+                "view": "terminal", "cli": {}, "idempotency_key": key,
+            }))
+            .unwrap();
+            let signal = std::future::pending::<std::io::Result<()>>();
+            tokio::pin!(signal);
+            let created = create_and_observe(&client, &body, &epoch, key, true, signal.as_mut())
+                .await
+                .unwrap();
+
+            let storage = crate::session::Storage::open_unwatched("test").unwrap();
+            let rows = storage.load().unwrap();
+            let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+            assert_eq!(ids, [created.id.as_str()]);
+            if !reaches_daemon {
+                assert_eq!(creates.load(Ordering::SeqCst), 2);
+            }
+            state.shutdown.cancel();
+            server.abort();
+            let _ = server.await;
         }
     }
 

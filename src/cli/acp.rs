@@ -1619,16 +1619,7 @@ async fn prompt(session: &str, text: &str) -> Result<()> {
     let body = read_text_arg(text)?;
     let endpoint = require_daemon().await?;
     let client = HttpClient::new(endpoint)?;
-    client
-        .prompt(
-            session,
-            &body,
-            None,
-            false,
-            crate::daemon::PromptOrigin::Cli,
-        )
-        .await
-        .map_err(map_http)?;
+    super::send::prompt_once(&client, session, &body, false).await?;
     println!("prompt accepted ({} bytes)", body.len());
     Ok(())
 }

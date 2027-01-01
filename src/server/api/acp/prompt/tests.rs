@@ -5053,6 +5053,66 @@ async fn an_accepted_id_survives_pruning_and_reopening_the_session_store() {
         .is_empty());
 }
 
+/// The Daemon hands the message over but is too slow to say so. The command asks again, and
+/// the agent must still get the message once.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_cli_prompt_to_a_slow_daemon_is_delivered_once() {
+    use crate::daemon::Patience;
+    use crate::server::test_support as support;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _app_dir = crate::session::test_support::isolate_app_dir();
+    let id = "sess-slow-daemon";
+    let mut row = structured_instance(id, true);
+    support::seed_applied_acp_selection_for_test(&mut row);
+    let hosts = vec!["localhost".into()];
+    let state = support::build_test_app_state_with_policy(vec![row], hosts, vec![], None);
+    seed_native_row(&state).await;
+    let prompts = state
+        .acp_supervisor
+        .test_insert_worker_prompt_recording(&state.instances.read().await[0])
+        .await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let handed_over = Arc::new(tokio::sync::Notify::new());
+    let (seen, notify) = (calls.clone(), handed_over.clone());
+    let slow = move |request: axum::extract::Request, next: axum::middleware::Next| {
+        let prompt = request.uri().path().ends_with("/acp/prompt");
+        let hold = prompt && seen.fetch_add(1, Ordering::SeqCst) == 0;
+        let notify = notify.clone();
+        async move {
+            let response = next.run(request).await;
+            if hold {
+                notify.notify_one();
+                std::future::pending::<()>().await;
+            }
+            response
+        }
+    };
+    let router =
+        support::build_router_for_test(state.clone()).layer(axum::middleware::from_fn(slow));
+    let home = tempfile::TempDir::new_in(std::fs::canonicalize("/tmp").unwrap()).unwrap();
+    let socket = home.path().join("daemon.sock");
+    let server = support::serve_owner_router_for_test(&socket, router).await;
+    let endpoint =
+        crate::daemon::local_unix_endpoint(socket, None).with_patience(Patience::Command(|_| {}));
+    let client = crate::acp::client::HttpClient::new(endpoint).unwrap();
+
+    let send = crate::cli::send::prompt_once(&client, id, "one message", false);
+    let two_minutes_pass = async {
+        handed_over.notified().await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(121)).await;
+        tokio::time::resume();
+    };
+    let (sent, ()) = tokio::join!(send, two_minutes_pass);
+
+    assert_eq!(sent.unwrap(), "Sent");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    state.acp_supervisor.test_flush_worker_commands(id).await;
+    assert_eq!(*prompts.lock().unwrap(), ["one message"]);
+    server.abort();
+}
+
 /// The recorded origin is the header's client value; a forged, missing or body-supplied one
 /// is `Unknown`. A queued row keeps the origin it was stored with, whatever the send-now
 /// request claims.

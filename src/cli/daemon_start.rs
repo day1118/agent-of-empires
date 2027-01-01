@@ -114,7 +114,7 @@ pub(super) async fn read_patiently<T, E, F>(
 where
     F: std::future::Future<Output = Result<T, E>>,
 {
-    COMMAND_PATIENCE.read(unanswered, attempt).await
+    COMMAND_PATIENCE.repeat(unanswered, attempt).await
 }
 
 #[cfg(all(test, target_os = "linux"))]

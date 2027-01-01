@@ -43,7 +43,10 @@ test("a held message survives restart and waits for the active turn", async ({ p
   await edited.getByRole("button", { name: "Cancel", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "Cancel message?" });
   await expect(confirm.getByRole("button", { name: "Keep message" })).toBeFocused();
-  await testInfo.attach("Cancel a scheduled message", { body: await page.screenshot(), contentType: "image/png" });
+  await testInfo.attach("Cancel a scheduled message", {
+    body: await page.screenshot({ animations: "disabled" }),
+    contentType: "image/png",
+  });
   await confirm.getByRole("button", { name: "Cancel message", exact: true }).click();
   await expect(edited).toHaveCount(0);
 

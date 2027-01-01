@@ -24,7 +24,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 53078938645 -R "$GITHUB_REPOSITORY" -n aoe-linux-x86_64-debug -D /tmp/dl
+          gh run download 53089864955 -R "$GITHUB_REPOSITORY" -n aoe-linux-x86_64-debug -D /tmp/dl
           sudo tar -xzf /tmp/dl/*.tar.gz -C /usr/local/bin
           sudo mkdir /opt/aoe-preview
           { sed 's/const turn = nextTurn();/const turn = previewTurn(params);/' web/tests/helpers/fakeAcpAgent.mjs; echo 'import { previewTurn } from "./limit-demo.mjs";'; } | sudo tee /opt/aoe-preview/agent.mjs > /dev/null

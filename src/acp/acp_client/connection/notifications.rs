@@ -147,6 +147,8 @@ pub(super) struct Shared {
     /// SDK quota windows, cleared at each prompt. Native captures belong to
     /// their admitted original and Written window in ingress.
     pub(super) rate_limit_rejections: Arc<CapturedWindows>,
+    /// The resets this connection published last; `None` until it has.
+    pub(super) quota_resets: std::sync::Mutex<Option<Vec<crate::acp::state::QuotaReset>>>,
     unowned_windows: Arc<std::sync::Mutex<HashMap<String, i64>>>,
     window_set_at: Arc<std::sync::Mutex<HashMap<String, WindowTimes>>>,
     turn_started_ms: AtomicI64,
@@ -246,6 +248,7 @@ impl Shared {
             native_idle: Default::default(),
             background_jobs: Default::default(),
             rate_limit_rejections: state.rate_limit_rejections.clone(),
+            quota_resets: Default::default(),
             unowned_windows: state.unowned_windows.clone(),
             window_set_at: state.window_set_at.clone(),
             turn_started_ms: AtomicI64::new(0),

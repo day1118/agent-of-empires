@@ -76,40 +76,55 @@ test("a tap elsewhere closes Send options, and new text does not bring it back",
   await expect(menu).toBeHidden();
 });
 
-test("After reset fits on one line in the phone and desktop Send later menu", async ({ page }, info) => {
-  const mock = await mockAcpSession(page, {
-    title: "Garden planner",
-    nativeAvailable: false,
-    promptWakeEligible: true,
-    workerState: "absent",
+const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+const quota_resets = [
+  { kind: "five_hour", resets_at: inHours(3) },
+  { kind: "seven_day", resets_at: inHours(6 * 24) },
+];
+for (const { name, reducedState, initialEvents, labels } of [
+  { name: "not-limited", reducedState: { quota_resets }, labels: ["After 5h reset", "After weekly reset"] },
+  {
+    name: "limited",
     reducedState: {
+      quota_resets,
       rate_limit_park: "armed",
-      rate_limit: {
-        status: "Weekly Sonnet limit reached",
-        resets_at: new Date(Date.now() + 3_600_000).toISOString(),
-        kind: "seven_day_sonnet",
-      },
+      rate_limit: { status: "Weekly Sonnet limit reached", resets_at: inHours(24), kind: "seven_day_sonnet" },
     },
     initialEvents: [stopped("rate_limited")],
+    labels: ["After weekly Sonnet reset", "After weekly reset"],
+  },
+]) {
+  test(`The known resets fit on one line in the phone and desktop Send later menu: ${name}`, async ({ page }, info) => {
+    const mock = await mockAcpSession(page, {
+      title: "Garden planner",
+      nativeAvailable: false,
+      promptWakeEligible: true,
+      workerState: "absent",
+      reducedState,
+      initialEvents,
+    });
+    await page.route("**/acp/scheduled-prompts", (r) => r.fulfill({ json: [] }));
+    await openStructuredSession(page, mock);
+    const composer = page.locator("[data-session-composer]");
+    for (const layout of ["phone", "desktop"]) {
+      if (layout === "desktop") await page.setViewportSize({ width: 1440, height: 900 });
+      await composer.locator("textarea").fill("Review the garden plan");
+      const options = composer.getByRole("button", { name: "Send options" });
+      await options.click();
+      const menu = page.getByRole("group", { name: "Send later" });
+      const rows = menu.getByRole("button", { name: /^After / });
+      await expect(rows.locator("span:first-child")).toHaveText(labels);
+      for (const row of await rows.all()) {
+        await expect(row).toBeInViewport();
+        expect(await row.evaluate((el) => el.scrollWidth)).toBe(await row.evaluate((el) => el.clientWidth));
+        await expect(row).toHaveCSS("white-space", "nowrap");
+      }
+      await info.attach(`resets-${name}-${layout}`, { body: await page.screenshot(), contentType: "image/png" });
+      await options.press("Escape");
+      await expect(menu).toBeHidden();
+    }
   });
-  await page.route("**/acp/scheduled-prompts", (r) => r.fulfill({ json: [] }));
-  await openStructuredSession(page, mock);
-  const composer = page.locator("[data-session-composer]");
-  for (const layout of ["phone", "desktop"]) {
-    if (layout === "desktop") await page.setViewportSize({ width: 1440, height: 900 });
-    await composer.locator("textarea").fill("Review the garden plan");
-    const options = composer.getByRole("button", { name: "Send options" });
-    await options.click();
-    const menu = page.getByRole("group", { name: "Send later" });
-    const row = menu.getByRole("button", { name: /After reset Weekly Sonnet/ });
-    await expect(row).toBeInViewport();
-    expect(await row.evaluate((el) => el.scrollWidth)).toBe(await row.evaluate((el) => el.clientWidth));
-    await expect(row).toHaveCSS("white-space", "nowrap");
-    await info.attach(`after-reset-${layout}`, { body: await menu.screenshot(), contentType: "image/png" });
-    await options.press("Escape");
-    await expect(menu).toBeHidden();
-  }
-});
+}
 
 test("Escape in a dialog over Send options leaves the menu and the focus alone", async ({ page }) => {
   await keepFocusOnTap(page);

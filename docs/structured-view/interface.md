@@ -131,7 +131,7 @@ Click a queued row to edit it inline (on a touch-only device, tap it, then ✓ t
 
 Open the arrow beside **Send** in the web composer to save a text message for later. Choose a delay or **Pick a time…** to set a send time, or **Hold for later** to save it without a deadline. The Daemon stores the message against this session and can send it with the browser closed. On a phone the arrow shows only while no turn runs, since **Stop** and the microphone fill the row then.
 
-When this session is paused at a usage limit with a reported future reset, choose **After reset** to save the message for one minute after the reported reset. The menu shows the scheduled time and, when recognized, which usage limit it refers to. The saved time stays fixed, and a usage-limit pause may delay sending.
+When the agent reports when your plan's usage windows reset, choose **After 5h reset** or **After weekly reset** to save the message for one minute after that reset. The menu shows the scheduled time. While the session is paused at a usage limit, it offers only that limit's reset and later ones, and calls a limit it cannot name **After reset**. The saved time stays fixed, and a usage-limit pause may delay sending.
 
 Saved messages appear above the composer. You can edit the text or change its send time, cancel the message, or use **Send now** to make it due immediately. A due message starts its own turn once the agent is idle. If the Daemon was down, it picks up due messages when it comes back. A stopped session must be started again before it can send. If delivery was interrupted and could not be confirmed, check the transcript before retrying.
 

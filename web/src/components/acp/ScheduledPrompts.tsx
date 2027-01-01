@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import type { RateLimitInfo } from "../../lib/acpTypes";
+import type { QuotaReset, RateLimitInfo } from "../../lib/acpTypes";
 import { BUTTON_GHOST_SM, BUTTON_PRIMARY_SM, INPUT, MENU, MENU_ITEM } from "../../lib/surfaces";
 
 import { useOutsideDismiss } from "../useOutsideDismiss";
@@ -15,12 +15,33 @@ const presets = [
 ];
 
 const RESET_MARGIN_MS = 60_000;
-const resetLabels = new Map([
+/** Two reports of one reset can be some seconds apart. */
+const SAME_RESET_MS = 60_000;
+const windowNames = new Map([
   ["five_hour", "5h"],
-  ["seven_day", "Weekly"],
-  ["seven_day_opus", "Weekly Opus"],
-  ["seven_day_sonnet", "Weekly Sonnet"],
+  ["seven_day", "weekly"],
+  ["seven_day_opus", "weekly Opus"],
+  ["seven_day_sonnet", "weekly Sonnet"],
 ]);
+
+/** The resets worth waiting for: a window that resets before the blocking limit does is no use. */
+function upcomingResets(known: QuotaReset[], limit: RateLimitInfo | null | undefined, now: number) {
+  let resets = known.map(({ kind, resets_at }) => ({ kind, at: Date.parse(resets_at) }));
+  if (limit) {
+    const at = Date.parse(limit.resets_at ?? "");
+    if (limit.kind === "billing_error" || Number.isNaN(at)) return [];
+    const same = resets.find((reset) => Math.abs(reset.at - at) < SAME_RESET_MS);
+    const kind = windowNames.has(limit.kind) ? limit.kind : (same?.kind ?? limit.kind);
+    const later = resets.filter((reset) => reset.kind !== kind && reset.at - at >= SAME_RESET_MS);
+    resets = [{ kind, at }, ...later];
+  }
+  return resets
+    .filter(({ at }) => at > now)
+    .map(({ kind, at }) => {
+      const name = windowNames.get(kind);
+      return { label: name ? `After ${name} reset` : "After reset", at, due: new Date(at + RESET_MARGIN_MS) };
+    });
+}
 
 function localDateTime(value: string | null): string {
   if (!value) return "";
@@ -32,6 +53,12 @@ function formatTime(date: Date): string {
   return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
+function formatResetTime(date: Date, now: number): string {
+  return date.toDateString() === new Date(now).toDateString()
+    ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    : formatTime(date);
+}
+
 export function SendLaterMenu({
   disabled,
   pending,
@@ -39,6 +66,7 @@ export function SendLaterMenu({
   attachments,
   retry,
   parkedLimit,
+  quotaResets,
 }: {
   disabled: boolean;
   pending: boolean;
@@ -47,6 +75,7 @@ export function SendLaterMenu({
   /** An earlier save whose outcome is unknown; only it can be retried. */
   retry?: { dueAt: string | null };
   parkedLimit?: RateLimitInfo | null;
+  quotaResets?: QuotaReset[];
 }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(false);
@@ -138,6 +167,7 @@ export function SendLaterMenu({
                 setInvalid("");
               }}
               parkedLimit={parkedLimit}
+              quotaResets={quotaResets}
               invalid={invalid}
               scheduleCustom={scheduleCustom}
             />
@@ -156,6 +186,7 @@ function SendLaterChoices({
   when,
   setWhen,
   parkedLimit,
+  quotaResets = [],
   invalid,
   scheduleCustom,
 }: {
@@ -166,19 +197,11 @@ function SendLaterChoices({
   when: string;
   setWhen: (value: string) => void;
   parkedLimit?: RateLimitInfo | null;
+  quotaResets?: QuotaReset[];
   invalid: string;
   scheduleCustom: () => void;
 }) {
   const now = useNow();
-  const resetAt = Date.parse(parkedLimit?.resets_at ?? "");
-  const resetDue = new Date(resetAt + RESET_MARGIN_MS);
-  const limitLabel = resetLabels.get(parkedLimit?.kind ?? "");
-  const resetDetail = `${limitLabel ? `${limitLabel} · ` : ""}${formatTime(resetDue)}`;
-
-  function scheduleAfterReset() {
-    if (resetAt > Date.now()) void submit(resetDue.toISOString());
-    else refreshClock();
-  }
 
   return (
     <>
@@ -201,18 +224,9 @@ function SendLaterChoices({
           </button>
         );
       })}
-      {parkedLimit?.kind !== "billing_error" && resetAt > now && (
-        <button
-          type="button"
-          className={`${MENU_ITEM} whitespace-nowrap`}
-          aria-label={`After reset ${resetDetail}`}
-          disabled={pending}
-          onClick={scheduleAfterReset}
-        >
-          <span>After reset</span>
-          <span className="ml-auto text-xs text-text-dim">{resetDetail}</span>
-        </button>
-      )}
+      {upcomingResets(quotaResets, parkedLimit, now).map((reset) => (
+        <ResetChoice key={reset.label} {...reset} now={now} pending={pending} submit={submit} />
+      ))}
       <button type="button" className={MENU_ITEM} disabled={pending} onClick={toggleCustom}>
         Pick a time…
       </button>
@@ -242,6 +256,42 @@ function SendLaterChoices({
         </div>
       )}
     </>
+  );
+}
+
+function ResetChoice({
+  label,
+  at,
+  due,
+  now,
+  pending,
+  submit,
+}: {
+  label: string;
+  at: number;
+  due: Date;
+  now: number;
+  pending: boolean;
+  submit: (dueAt: string | null) => Promise<void>;
+}) {
+  const time = formatResetTime(due, now);
+
+  function schedule() {
+    if (at > Date.now()) void submit(due.toISOString());
+    else refreshClock();
+  }
+
+  return (
+    <button
+      type="button"
+      className={`${MENU_ITEM} whitespace-nowrap`}
+      aria-label={`${label} ${time}`}
+      disabled={pending}
+      onClick={schedule}
+    >
+      <span>{label}</span>
+      <span className="ml-auto text-xs text-text-dim">{time}</span>
+    </button>
   );
 }
 

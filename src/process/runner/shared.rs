@@ -1422,9 +1422,10 @@ impl RunnerShared {
             )
         ) || update
             .is_some_and(crate::acp::acp_client::native_compaction_cue)
-            || notification
-                .as_ref()
-                .is_some_and(|(method, _)| method == crate::acp::state::AUTH_STATUS_UPDATE_METHOD)
+            || notification.as_ref().is_some_and(|(method, _)| {
+                method == crate::acp::state::AUTH_STATUS_UPDATE_METHOD
+                    || method == crate::acp::state::QUOTA_STATUS_UPDATE_METHOD
+            })
             || autonomous.is_some()
             || request.is_some();
         let resource_start = update_kind == Some("tool_call_update")
@@ -4000,7 +4001,11 @@ impl RunnerShared {
             .await;
             return;
         }
-        let authority = if method == "session/list" {
+        // Neither names a session: one lists them, the other reads the account's quota.
+        let authority = if matches!(
+            method,
+            "session/list" | crate::acp::state::QUOTA_STATUS_METHOD
+        ) {
             None
         } else {
             match self
@@ -5958,6 +5963,44 @@ mod tests {
             [ControlBody::AgentError { call_id: 5, error, origin: AgentErrorOrigin::Adapter }] if error.code == -32000));
         assert!(shared.native_channel.lock().unwrap().calls.is_empty());
     }
+
+    /// Any other call still needs the session it acts for.
+    #[tokio::test]
+    async fn only_the_quota_read_goes_out_without_a_session() {
+        let (shared, stdin, mut child) = shared_with_stdin().await;
+        let attachment = shared.begin_attachment().await;
+        for (call_id, method) in [
+            (1, "session/set_mode"),
+            (2, "quota/other"),
+            (3, "quota/status"),
+        ] {
+            shared
+                .issue_agent_call(
+                    &stdin,
+                    attachment,
+                    call_id,
+                    method,
+                    serde_json::json!({}),
+                    crate::acp::establishment::NativeRequestScope::Observation,
+                )
+                .await;
+        }
+        let sent = read_agent_stdin(&stdin, &mut child).await;
+        let sent: serde_json::Value = serde_json::from_str(sent.trim()).unwrap();
+        assert_eq!(sent["method"], "quota/status");
+        let refused = queued(&shared).await;
+        assert!(
+            matches!(
+                refused.as_slice(),
+                [
+                    ControlBody::AgentError { call_id: 1, .. },
+                    ControlBody::AgentError { call_id: 2, .. },
+                ]
+            ),
+            "{refused:?}"
+        );
+    }
+
     #[tokio::test]
     async fn duplicate_answer_for_a_resolved_call_is_dropped() {
         let (shared, stdin, mut child) = shared_with_stdin().await;

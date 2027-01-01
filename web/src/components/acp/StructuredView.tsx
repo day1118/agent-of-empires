@@ -939,6 +939,7 @@ function ComposerDock({
           editQueuedPrompt={ctx.editQueuedPrompt}
           scheduled={scheduled}
           parkedLimit={state.rateLimitParked ? state.rateLimit : null}
+          quotaResets={state.quotaResets}
           modelDefault={modelDefault}
           dictationOff={collapsible && collapsed}
           sessionTitle={view.sessionTitle?.(sessionId)}

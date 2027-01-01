@@ -76,6 +76,7 @@ const NON_SUBSTANTIVE_EVENT_DISCRIMINANTS: &[&str] = &[
     "AcpSessionAssigned",
     "PromptCapabilities",
     "AuthStatusUpdated",
+    "QuotaResetsUpdated",
     "TurnStarted",
     "PromptHandoffFailed",
 ];
@@ -131,6 +132,7 @@ const RETENTION_PINNED_EVENT_DISCRIMINANTS: &[&str] = &[
     "AgentSwitched",
     "PromptCapabilities",
     "AuthStatusUpdated",
+    "QuotaResetsUpdated",
     "TurnStarted",
     "BackgroundAgentLaunched",
     "BackgroundAgentCompleted",
@@ -2311,6 +2313,7 @@ mod tests {
                     account: None,
                 }),
             },
+            "QuotaResetsUpdated" => Event::QuotaResetsUpdated { resets: vec![] },
             "BackgroundAgentLaunched" => Event::BackgroundAgentLaunched {
                 agent_id: "a-1".into(),
                 tool_call_id: "t-1".into(),

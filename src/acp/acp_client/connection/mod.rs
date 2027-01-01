@@ -8,6 +8,7 @@ mod command_loop;
 mod establish;
 mod notifications;
 mod prompt;
+mod quota;
 mod subagents;
 #[cfg(test)]
 mod tests;
@@ -1124,6 +1125,17 @@ pub(super) async fn run_connection_task<W, R>(
                                 shared
                                     .handle_ingress_marker(PendingIngress::Auth(Box::new(auth)))
                                     .await?;
+                                return Ok(());
+                            }
+                            SessionIngressNotification::QuotaStatus(status) => {
+                                let (status, evidence) = SessionIngressNotification::decode_quota(
+                                    status, control_notifications,
+                                )?;
+                                // Before the session is known there is no scope, and the
+                                // `quota/status` read that follows has the same snapshot.
+                                if let Some(scope) = shared.ingress.notification_scope(evidence) {
+                                    shared.publish_quota(&status, scope).await;
+                                }
                                 return Ok(());
                             }
                             SessionIngressNotification::AutonomousSnapshot(params) => {

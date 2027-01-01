@@ -106,6 +106,12 @@ export interface RateLimitInfo {
   kind: string;
 }
 
+/** When a usage window of the plan resets; `kind` names it as in `RateLimitInfo`. */
+export interface QuotaReset {
+  kind: string;
+  resets_at: string;
+}
+
 export interface SessionUsage {
   used: number;
   size: number;
@@ -490,6 +496,7 @@ export type AcpEvent =
       };
     }
   | { AuthStatusUpdated: { status: AuthStatus | null } }
+  | { QuotaResetsUpdated: { resets: QuotaReset[] } }
   | { RawAgentUpdate: { payload: unknown } }
   | {
       BackgroundAgentLaunched: {
@@ -697,6 +704,7 @@ export interface ReducedState {
   /** A cold field, absent while `unchanged` lists it. */
   config_options?: ConfigOptionDescriptor[];
   auth_status?: AuthStatus | null;
+  quota_resets?: QuotaReset[];
   turn_active: boolean;
   /** Seq of the live turn's `TurnStarted` event, the `if_turn_seq` of a conditional cancel or stop; absent when idle. */
   turn_seq?: number | null;
@@ -893,6 +901,8 @@ export interface AcpState {
   /** Null when the agent never reported, which renders as nothing rather than
    *  as logged out. */
   authStatus: AuthStatus | null;
+  /** The plan's resets as last reported, so some may have passed. */
+  quotaResets: QuotaReset[];
   availableCommands: AvailableCommand[];
   /** Adapter rejected `session/set_mode` (commonly bypassPermissions without `ALLOW_BYPASS`). */
   modeSwitchFailed: { modeId: string; reason: string; at: string } | null;
@@ -1517,6 +1527,7 @@ export function emptyAcpState(): AcpState {
     availableModes: [],
     currentModeId: null,
     authStatus: null,
+    quotaResets: [],
     availableCommands: [],
     workerStopped: false,
     workerRestarting: false,
@@ -1742,6 +1753,7 @@ export function applyEvent(state: AcpState, frame: AcpFrame): AcpState {
   next.availableModes = state.availableModes;
   next.currentModeId = state.currentModeId;
   next.authStatus = state.authStatus;
+  next.quotaResets = state.quotaResets;
   next.lastErrorEvidence = state.lastErrorEvidence;
   next.connectionReady = state.connectionReady;
   next.connectionUnavailable = state.connectionUnavailable;
@@ -1892,6 +1904,10 @@ function applyRawEvent(state: AcpState, frame: AcpFrame, rawTurnActive: boolean,
   }
   if ("AuthStatusUpdated" in event) {
     next.authStatus = event.AuthStatusUpdated.status;
+    return next;
+  }
+  if ("QuotaResetsUpdated" in event) {
+    next.quotaResets = event.QuotaResetsUpdated.resets;
     return next;
   }
   if ("ModeSwitchFailed" in event) {
@@ -2062,6 +2078,8 @@ function applyRawEvent(state: AcpState, frame: AcpFrame, rawTurnActive: boolean,
       embeddedContext: c.embedded_context,
       steering: c.steering ?? false,
     };
+    // A new connection, which may use another account.
+    next.quotaResets = [];
     return next;
   }
   if ("UserPromptSent" in event) {
@@ -2168,6 +2186,7 @@ function applyRawEvent(state: AcpState, frame: AcpFrame, rawTurnActive: boolean,
     next.configOptionSwitchFailed = null;
     next.pendingConfigOption = null;
     next.subagents = [];
+    next.quotaResets = [];
     return next;
   }
   if ("PromptRejected" in event) {
@@ -2530,6 +2549,7 @@ export function applyReducedState(
     currentModeId: reduced.current_mode_id,
     configOptions: reduced.config_options ?? state.configOptions,
     authStatus: reduced.auth_status ?? null,
+    quotaResets: reduced.quota_resets ?? [],
     // A false frame cannot suppress a prompt whose POST is still unacknowledged.
     serverTurnActive,
     turnActive: deriveTurnActive({

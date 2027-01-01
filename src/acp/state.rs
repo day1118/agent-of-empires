@@ -286,6 +286,18 @@ const COMPACT_TOOL_NAME: &str = "Compact conversation";
 /// Agent-to-client notification carrying the agent's own auth identity.
 pub const AUTH_STATUS_UPDATE_METHOD: &str = "_auth/status_update";
 
+/// Client-to-agent read of the account's quota, and the agent's push of the same snapshot.
+pub const QUOTA_STATUS_METHOD: &str = "quota/status";
+pub const QUOTA_STATUS_UPDATE_METHOD: &str = "quota/status_update";
+
+/// When a usage window of the account's plan resets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuotaReset {
+    /// The window as `RateLimitInfo.kind` names it: `five_hour` or `seven_day`.
+    pub kind: String,
+    pub resets_at: Timestamp,
+}
+
 /// Which auth identity the agent process resolved for itself. An interim
 /// `_meta` extension, so an unrecognised kind still renders from `label`
 /// rather than dropping the whole report.
@@ -1759,6 +1771,9 @@ pub struct AcpState {
     /// reported, which the UI shows as nothing rather than as logged out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_status: Option<AuthStatus>,
+    /// The plan's known resets, reported before any limit is hit. Empty when unknown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quota_resets: Vec<QuotaReset>,
     #[serde(default)]
     pub last_agent_switch: Option<AgentSwitchInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1860,7 +1875,7 @@ pub struct AcpState {
 /// semantics or `AcpState`'s fields change: a checkpoint from another version
 /// is discarded and the log replayed from the start. Bump it too when
 /// `AcpState::sidebar_status` changes, since boot trusts the stored status.
-pub const FOLD_VERSION: u32 = 8;
+pub const FOLD_VERSION: u32 = 9;
 
 /// A fold as persisted: `AcpState`'s wire form omits fields the fold needs.
 #[derive(Serialize)]
@@ -1927,6 +1942,7 @@ impl AcpState {
             available_modes: _,
             current_mode_id: _,
             auth_status: _,
+            quota_resets: _,
             last_agent_switch: _,
             startup_error: _,
             integration_lost: _,
@@ -2195,6 +2211,10 @@ pub enum Event {
     /// refresh; see `AcpState::auth_status`.
     AuthStatusUpdated {
         status: Option<AuthStatus>,
+    },
+    /// The agent reported when the plan's usage windows reset. Replaces the earlier list.
+    QuotaResetsUpdated {
+        resets: Vec<QuotaReset>,
     },
     /// An ACP `session/update` payload with no typed variant yet.
     RawAgentUpdate {
@@ -3067,6 +3087,7 @@ impl AcpState {
                 self.current_mode_id = Some(current_mode_id.clone())
             }
             Event::AuthStatusUpdated { status } => self.auth_status = status.clone(),
+            Event::QuotaResetsUpdated { resets } => self.quota_resets = resets.clone(),
             Event::AvailableCommandsUpdated { commands } => {
                 self.available_commands = commands.clone()
             }
@@ -3173,7 +3194,11 @@ impl AcpState {
                 self.mark_connection_error();
             }
             Event::UserPromptSent { .. } | Event::UserDiffCommentsPrompt { .. } => self.open_turn(),
-            Event::PromptCapabilities { steering, .. } => self.steering = *steering,
+            Event::PromptCapabilities { steering, .. } => {
+                self.steering = *steering;
+                // Every connection sends this once, and a new one may use another account.
+                self.quota_resets.clear();
+            }
             Event::AcpSessionAssigned {
                 connection_ready,
                 native_subject,
@@ -3612,6 +3637,7 @@ impl AcpState {
     fn switch_agent(&mut self, from: String, to: String, reason: String) {
         self.clear_conversation_display(None);
         self.rate_limit = None;
+        self.quota_resets = Vec::new();
         self.operation_error = None;
         self.clear_failed_prompt();
         // The prior agent's advisories say nothing about the new one.
@@ -3743,6 +3769,7 @@ pub fn projects_control_state(event: &Event) -> bool {
         | Event::ConfigOptionsUpdated { .. }
         | Event::ConfigOptionSwitchFailed { .. }
         | Event::AuthStatusUpdated { .. }
+        | Event::QuotaResetsUpdated { .. }
         | Event::BackgroundAgentLaunched { .. }
         | Event::BackgroundAgentProgress { .. }
         | Event::BackgroundAgentCompleted { .. }
@@ -5034,6 +5061,27 @@ mod tests {
             round_tripped.get("vendor").is_none(),
             "vendor must not reach the event log: {round_tripped}"
         );
+    }
+
+    /// Resets belong to the account of the connection that reported them.
+    #[test]
+    fn a_new_connection_or_agent_drops_the_known_resets() {
+        let known = || Event::QuotaResetsUpdated {
+            resets: vec![QuotaReset {
+                kind: "five_hour".into(),
+                resets_at: Timestamp::now(),
+            }],
+        };
+        assert_eq!(applied_current_session([known()]).quota_resets.len(), 1);
+        let switched = Event::AgentSwitched {
+            from: "a".into(),
+            to: "b".into(),
+            reason: "user".into(),
+        };
+        for successor in [caps(false), switched] {
+            let state = applied_current_session([known(), successor.clone()]);
+            assert!(state.quota_resets.is_empty(), "{successor:?}");
+        }
     }
 
     fn caps(steering: bool) -> Event {

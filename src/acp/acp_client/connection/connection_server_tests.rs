@@ -2654,6 +2654,73 @@ async fn rate_limit_hints_do_not_override_an_owned_autonomous_terminal() {
     .await;
 }
 
+/// Each connection asks an agent that reports quota, and only that one.
+#[tokio::test]
+async fn known_resets_are_read_without_holding_up_the_session() {
+    const QUOTA: &str = r#","agentCapabilities":{"quota":{}}"#;
+    let adopted = ConnectMode::Resume {
+        in_flight_turn: false,
+    };
+    let snapshot = |at: &str| {
+        let meter = serde_json::json!({ "window": "PT5H", "usedPercent": 40, "resetsAt": at });
+        serde_json::json!({ "pools": [{ "poolId": "plan", "meters": [meter] }] })
+    };
+    let (answer, push) = ("2099-01-01T00:00:00Z", "2099-01-01T05:00:00Z");
+    crate::server::managed::with_managed(|scope| {
+        Box::pin(async move {
+            for (sid, mode, extra) in [
+                ("s-quota", None, QUOTA),
+                ("s-quota-adopted", Some(adopted), QUOTA),
+                ("s-no-quota", None, ""),
+            ] {
+                let end_turn = |id: &serde_json::Value| {
+                    let result = serde_json::json!({ "stopReason": "end_turn" });
+                    let reply = serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result });
+                    vec![reply.to_string()]
+                };
+                let none = (None, None);
+                let (ready, mut fake) =
+                    spawn_fake_connection_raw(scope, sid, mode, false, extra, none, end_turn).await;
+                ready.expect("an unanswered read does not hold the handshake");
+                let prompt = ClientCmd::Prompt(PromptInput::default());
+                fake.cmd_tx.send(prompt).await.unwrap();
+                let mut seen = Vec::new();
+                collect_connection_events_until(&mut fake, &mut seen, |event| {
+                    matches!(event, Event::Stopped { .. })
+                })
+                .await;
+
+                let frames = fake.received.lock().await.clone();
+                let asked = frames.iter().rfind(|frame| frame["method"] == "quota/status");
+                assert_eq!(asked.is_some(), !extra.is_empty(), "{sid}");
+                let replies = asked.map(|asked| {
+                    let mut read = serde_json::json!({ "jsonrpc": "2.0", "id": asked["id"] });
+                    read["result"] = snapshot(answer);
+                    let mut update = serde_json::json!({ "jsonrpc": "2.0" });
+                    update["method"] = "quota/status_update".into();
+                    update["params"] = snapshot(push);
+                    [(answer, read), (push, update)]
+                });
+                for (at, frame) in replies.into_iter().flatten() {
+                    write_line(&fake.agent_write, &frame.to_string()).await;
+                    collect_connection_events_until(&mut fake, &mut seen, |event| {
+                        matches!(event, Event::QuotaResetsUpdated { .. })
+                    })
+                    .await;
+                    let service = &scope.state.session_service;
+                    let state = service.fold_control_state(&fake.event_rx.id).await.unwrap();
+                    let known = serde_json::to_value(&state.quota_resets).unwrap();
+                    let want = serde_json::json!([{ "kind": "five_hour", "resets_at": at }]);
+                    assert_eq!(known, want, "{sid}");
+                }
+                fake.event_rx.shutdown().await.expect("retire the case owner");
+                fake.agent.abort();
+            }
+        })
+    })
+    .await;
+}
+
 /// Native EOF always publishes its denial; only a verified proxy also loses
 /// its integration. A close the daemon requested emits neither.
 #[tokio::test]

@@ -38,6 +38,7 @@ export const ACP_EVENT_TAGS: Record<AcpEventTag, true> = {
   ConfigOptionsUpdated: true,
   ConfigOptionSwitchFailed: true,
   AuthStatusUpdated: true,
+  QuotaResetsUpdated: true,
   RawAgentUpdate: true,
   BackgroundAgentLaunched: true,
   BackgroundAgentProgress: true,

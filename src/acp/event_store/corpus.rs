@@ -49,6 +49,7 @@ variant_names!(
     ConfigOptionsUpdated,
     ConfigOptionSwitchFailed,
     AuthStatusUpdated,
+    QuotaResetsUpdated,
     RawAgentUpdate,
     BackgroundAgentLaunched,
     BackgroundAgentProgress,

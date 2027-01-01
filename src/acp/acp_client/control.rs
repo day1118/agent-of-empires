@@ -1989,6 +1989,7 @@ pub(super) async fn connect_runner_control(
                                 None
                             };
                         if method == "session/update" || method == crate::acp::state::AUTH_STATUS_UPDATE_METHOD
+                            || method == crate::acp::state::QUOTA_STATUS_UPDATE_METHOD
                             || crate::acp::control_protocol::NativeAutonomousPhase::from_method(&method).is_some() {
                             let metadata = serde_json::to_value(ControlIngressMetadata { wire_bytes, evidence })
                                 .expect("private ingress metadata serializes");

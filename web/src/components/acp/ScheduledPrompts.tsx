@@ -1,9 +1,21 @@
-import { useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { BUTTON_GHOST_SM, BUTTON_PRIMARY_SM, INPUT, MENU, MENU_ITEM } from "../../lib/surfaces";
 
+import { CancelButton, ConfirmButton, Dialog } from "../Dialog";
+import { useConfirmKeys, useDialogFocus } from "../dialogHooks";
 import { useOutsideDismiss } from "../useOutsideDismiss";
-import { futureDeadline, refreshClock, useNow, type useScheduledPrompts } from "./useScheduledPrompts";
+import { fitTextareaFallback } from "./composerInput";
+import {
+  futureDeadline,
+  matchesCancelTarget,
+  refreshClock,
+  useNow,
+  type ScheduledPrompt,
+  type useScheduledPrompts,
+} from "./useScheduledPrompts";
 import { TRANSCRIPT_COLUMN } from "./transcriptColumn";
 
 const presets = [
@@ -224,6 +236,9 @@ export function ScheduledPromptRows({
   rateLimitParked: boolean;
   sendingPaused: boolean;
 }) {
+  const previewPrefix = useId();
+  const [preview, setPreview] = useState<string>();
+  const [cancelTarget, setCancelTarget] = useState<ScheduledPrompt>();
   const [edit, setEdit] = useState<{
     id: string;
     text: string;
@@ -234,7 +249,18 @@ export function ScheduledPromptRows({
     /** A save was refused, so the next one targets the row as now listed. */
     refused?: boolean;
   }>();
-  if (!error && prompts.length === 0) return null;
+  const fitSavedMessage = useCallback((field: HTMLTextAreaElement | null) => {
+    if (field) fitTextareaFallback(field);
+  }, []);
+  const current = cancelTarget && prompts.find(({ id }) => id === cancelTarget.id);
+  const cancelRefusal = !current
+    ? "This message is no longer saved."
+    : readOnly
+      ? "You can no longer cancel messages in this session."
+      : cancelTarget && !matchesCancelTarget(current, cancelTarget)
+        ? "This message changed. Close this dialog and review it before cancelling."
+        : undefined;
+  if (!error && prompts.length === 0 && !cancelTarget) return null;
   return (
     <div className={TRANSCRIPT_COLUMN}>
       {error && (
@@ -245,9 +271,12 @@ export function ScheduledPromptRows({
       {prompts.length > 0 && (
         <ul
           aria-label="Held and scheduled messages"
+          tabIndex={preview ? 0 : undefined}
           className="mb-2 max-h-[min(16rem,30dvh)] overflow-y-auto divide-y divide-surface-700 rounded-lg border border-surface-700 bg-surface-850"
         >
           {prompts.map((prompt) => {
+            const expanded = preview === prompt.id;
+            const previewId = `${previewPrefix}-${prompt.id}`;
             const date = prompt.due_at ? new Date(prompt.due_at) : null;
             const wakePaused = "Automatic starts paused. Start the session to send.";
             const status = prompt.delivery_started
@@ -267,9 +296,16 @@ export function ScheduledPromptRows({
               <li key={prompt.id} className="px-3 py-2">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="text-xs font-medium text-brand-400">{status}</span>
-                  <span className="min-w-0 flex-1 truncate text-xs text-text-secondary" title={prompt.text}>
-                    {prompt.text}
-                  </span>
+                  <button
+                    type="button"
+                    className={`${BUTTON_GHOST_SM} min-w-24 flex-1 justify-start! text-left`}
+                    aria-expanded={expanded}
+                    aria-controls={previewId}
+                    onClick={() => setPreview(expanded ? undefined : prompt.id)}
+                  >
+                    <ChevronDown className={`size-3.5 shrink-0 ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
+                    <span className="truncate">{prompt.text}</span>
+                  </button>
                   {!readOnly && (
                     <div className="flex flex-wrap items-center gap-1">
                       <button
@@ -320,20 +356,26 @@ export function ScheduledPromptRows({
                         type="button"
                         className={BUTTON_GHOST_SM}
                         disabled={pending}
-                        onClick={() => void update({ action: "cancel", id: prompt.id })}
+                        onClick={() => setCancelTarget(prompt)}
                       >
                         Cancel
                       </button>
                     </div>
                   )}
                 </div>
+                <p id={previewId} hidden={!expanded} className="mt-2 text-body whitespace-pre-wrap wrap-anywhere">
+                  {expanded && prompt.text}
+                </p>
                 {edit?.id === prompt.id && !readOnly && !prompt.delivery_started && (
                   <div className="mt-2 grid gap-2">
                     <textarea
-                      className={INPUT}
+                      ref={fitSavedMessage}
+                      className={`${INPUT} field-sizing-content min-h-20 max-h-[clamp(5rem,22dvh,12rem)] resize-none`}
+                      rows={3}
                       aria-label="Saved message"
                       disabled={pending}
                       value={edit.text}
+                      onInput={(event) => fitTextareaFallback(event.currentTarget)}
                       onChange={(event) => setEdit({ ...edit, text: event.target.value })}
                     />
                     <input
@@ -393,6 +435,77 @@ export function ScheduledPromptRows({
           })}
         </ul>
       )}
+      {cancelTarget && (
+        <CancelScheduledMessage
+          target={cancelTarget}
+          refusal={cancelRefusal}
+          pending={pending}
+          onKeep={() => setCancelTarget(undefined)}
+          onConfirm={() => {
+            if (cancelRefusal || pending) return;
+            setCancelTarget(undefined);
+            void update({ action: "cancel", expected: cancelTarget });
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+const CANCEL_EXCERPT_LENGTH = 180;
+
+function CancelScheduledMessage({
+  target,
+  refusal,
+  pending,
+  onKeep,
+  onConfirm,
+}: {
+  target: ScheduledPrompt;
+  refusal?: string;
+  pending: boolean;
+  onKeep: () => void;
+  onConfirm: () => void;
+}) {
+  const dialog = useRef<HTMLDivElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  useFocusTrap(() => dialog.current);
+  useDialogFocus(keep);
+  useConfirmKeys(onKeep, onKeep);
+  return createPortal(
+    <Dialog
+      id="cancel-scheduled-message"
+      rootRef={dialog}
+      title="Cancel message?"
+      onDismiss={onKeep}
+      answersEscape
+      noBareShortcuts
+      footer={
+        <>
+          <CancelButton buttonRef={keep} onClick={onKeep} label="Keep message" />
+          <ConfirmButton onClick={onConfirm} disabled={pending || Boolean(refusal)} tone="danger">
+            Cancel message
+          </ConfirmButton>
+        </>
+      }
+    >
+      <p className="text-meta text-text-secondary">
+        {target.due_at ? `Scheduled for ${formatTime(new Date(target.due_at))}` : "Held"}
+      </p>
+      <p className="mt-2 text-body whitespace-pre-wrap wrap-anywhere">
+        {target.text.length > CANCEL_EXCERPT_LENGTH ? `${target.text.slice(0, CANCEL_EXCERPT_LENGTH)}…` : target.text}
+      </p>
+      {target.delivery_started && (
+        <p className="mt-3 text-meta text-text-secondary">
+          Delivery was unconfirmed. Cancelling removes the saved message. It may already have reached the agent.
+        </p>
+      )}
+      {refusal && (
+        <p role="status" className="mt-3 text-meta text-status-warning-text">
+          {refusal}
+        </p>
+      )}
+    </Dialog>,
+    document.body,
   );
 }

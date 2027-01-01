@@ -129,7 +129,7 @@ Click a queued row to edit it inline (on a touch-only device, tap it, then ✓ t
 
 ### Held and scheduled messages
 
-The clock beside a session in the dashboard lists its held and scheduled messages by count, along with the next send time or whether a message is due. It also shows how many deliveries need confirmation. A collapsed workspace's clock summarizes its sessions.
+The dashboard shows one clock per session or workspace row. A blue clock counts down to the next scheduled message or agent wakeup, whichever comes first. When the time arrives, it says “due” for a message or “waking…” for an agent wakeup. A grey clock marks held or delivery-unconfirmed messages when neither timed event is present. Hover over the clock for the saved-message counts, next send time, and next wakeup time and reason. The clock shows only its icon in the compact rail or when a quota Hourglass shares the row.
 
 Open the arrow beside **Send** in the web composer to save a text message for later. Choose a delay or **Pick a time…** to set a send time, or **Hold for later** to save it without a deadline. The Daemon stores the message against this session and can send it with the browser closed. On a phone the arrow shows only while no turn runs, since **Stop** and the microphone fill the row then.
 

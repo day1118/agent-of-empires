@@ -17,7 +17,7 @@ import type { RowModel, SubagentGroup } from "./rowModel";
 const CHIP = "inline-flex shrink-0 items-center rounded border px-1 py-0 md:text-meta max-md:text-[12px]";
 const MUTED = "border-surface-700/40 bg-surface-800/40 font-mono font-medium text-text-dim";
 const AMBER = "border-amber-700/40 bg-amber-950/30 font-medium text-amber-300";
-const MAX_TIMER_DELAY_MS = 2_147_483_647;
+const SECONDS_PER_DAY = 24 * 60 * 60;
 
 function Chip({
   title,
@@ -39,34 +39,13 @@ function Chip({
 
 const Pulse = () => <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400/80" />;
 
-/** Ticks once a second until the wake time, then reads "waking…" until the next poll clears it. */
-function WakeupCountdown({ wakeAt, reason }: { wakeAt: string; reason: string | null | undefined }) {
-  const targetMs = Date.parse(wakeAt);
-  const [now, setNow] = useState(() => Date.now());
-  const elapsed = !Number.isFinite(targetMs) || targetMs <= now;
-  useEffect(() => {
-    if (elapsed) return;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [elapsed]);
-  if (!Number.isFinite(targetMs)) return null;
-  const remaining = Math.max(0, Math.floor((targetMs - now) / 1000));
-  const label = elapsed ? "waking…" : `in ${formatDurationSecondsShort(remaining)}`;
-  return (
-    <Chip
-      title={reason ? `Scheduled wakeup: ${reason}` : "Scheduled wakeup"}
-      label={`Scheduled wakeup ${label}`}
-      className={`${CHIP} gap-0.5 border-sky-700/40 bg-sky-950/30 font-medium text-sky-300`}
-    >
-      <span aria-hidden="true">⏰</span>
-      {label}
-    </Chip>
-  );
-}
-
-function RateLimitBadge({ sessions, compact }: { sessions: SessionResponse[]; compact: boolean }) {
-  const rateLimited = useMemo(() => summarizeRateLimits(sessions), [sessions]);
-  if (!rateLimited) return null;
+function RateLimitBadge({
+  rateLimited,
+  compact,
+}: {
+  rateLimited: NonNullable<ReturnType<typeof summarizeRateLimits>>;
+  compact: boolean;
+}) {
   const reset = rateLimited.resetsAt ? new Date(rateLimited.resetsAt) : null;
   const resetLabel =
     reset && !Number.isNaN(reset.getTime())
@@ -86,61 +65,83 @@ function RateLimitBadge({ sessions, compact }: { sessions: SessionResponse[]; co
   );
 }
 
-function SavedMessageBadge({ sessions }: { sessions: SessionResponse[] }) {
+function formatClockTime(time: number): string {
+  return new Date(time).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function RowClock({ sessions, iconOnly }: { sessions: SessionResponse[]; iconOnly: boolean }) {
   let held = 0;
   let timed = 0;
   let unconfirmed = 0;
   let nextDueAt = Infinity;
-  for (const { scheduled_prompts: saved } of sessions) {
-    if (!saved) continue;
-    held += saved.held;
-    timed += saved.timed;
-    unconfirmed += saved.unconfirmed;
-    if (saved.next_due_at) {
-      const dueAt = Date.parse(saved.next_due_at);
-      if (Number.isFinite(dueAt)) nextDueAt = Math.min(nextDueAt, dueAt);
+  let nextWakeAt = Infinity;
+  let wakeReason: string | undefined;
+  for (const session of sessions) {
+    const saved = session.scheduled_prompts;
+    if (saved) {
+      held += saved.held;
+      timed += saved.timed;
+      unconfirmed += saved.unconfirmed;
+      const dueAt = Date.parse(saved.next_due_at ?? "");
+      if (dueAt < nextDueAt) nextDueAt = dueAt;
+    }
+    const wakeAt = Date.parse(session.next_wakeup_at ?? "");
+    if (wakeAt < nextWakeAt) {
+      nextWakeAt = wakeAt;
+      wakeReason = session.next_wakeup_reason;
     }
   }
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!Number.isFinite(nextDueAt) || nextDueAt <= now) return;
-    const delay = Math.min(MAX_TIMER_DELAY_MS, Math.max(0, nextDueAt - Date.now()));
-    const timer = setTimeout(() => setNow(Date.now()), delay);
-    return () => clearTimeout(timer);
-  }, [nextDueAt, now]);
-  if (!held && !timed && !unconfirmed) return null;
 
-  const next = Number.isFinite(nextDueAt)
-    ? nextDueAt <= now
-      ? "next message due"
-      : `next ${new Date(nextDueAt).toLocaleString(undefined, {
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        })}`
-    : null;
-  const details = [
-    held && `${held} held`,
+  const [now, setNow] = useState(() => Date.now());
+  const ticking = (Number.isFinite(nextDueAt) && nextDueAt > now) || (Number.isFinite(nextWakeAt) && nextWakeAt > now);
+  useEffect(() => {
+    if (!ticking) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [ticking]);
+
+  const target = Math.min(nextDueAt, nextWakeAt);
+  const hasDeadline = Number.isFinite(target);
+  if (!hasDeadline && !held && !unconfirmed) return null;
+
+  const label = [
     timed && `${timed} scheduled`,
-    next,
+    Number.isFinite(nextDueAt) && `next message ${formatClockTime(nextDueAt)}${nextDueAt <= now ? " (due)" : ""}`,
+    Number.isFinite(nextWakeAt) &&
+      `agent wakeup ${formatClockTime(nextWakeAt)}${nextWakeAt <= now ? " (waking…)" : ""}${wakeReason ? `: ${wakeReason}` : ""}`,
+    held && `${held} held`,
     unconfirmed && `${unconfirmed} delivery unconfirmed`,
   ]
     .filter(Boolean)
     .join(" · ");
-  const label = `Saved messages · ${details}`;
+  const remaining = Math.max(0, Math.floor((target - now) / 1000));
+  const duration =
+    remaining >= SECONDS_PER_DAY ? `${Math.floor(remaining / SECONDS_PER_DAY)}d` : formatDurationSecondsShort(remaining);
+  const countdown = target <= now ? (nextDueAt <= nextWakeAt ? "due" : "waking…") : `in ${duration}`;
   return (
-    <span role="img" aria-label={label} title={label} className={`${CHIP} ${MUTED}`}>
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      className={`${CHIP} ${hasDeadline ? "gap-0.5 border-sky-700/40 bg-sky-950/30 font-medium tabular-nums text-sky-300" : MUTED}`}
+    >
       <Clock aria-hidden="true" className="h-3 w-3" />
+      {hasDeadline && !iconOnly && countdown}
     </span>
   );
 }
 
 export function RowMessageBadges({ sessions, compact = false }: { sessions: SessionResponse[]; compact?: boolean }) {
+  const rateLimited = useMemo(() => summarizeRateLimits(sessions), [sessions]);
   return (
     <>
-      <RateLimitBadge sessions={sessions} compact={compact} />
-      <SavedMessageBadge sessions={sessions} />
+      {rateLimited && <RateLimitBadge rateLimited={rateLimited} compact={compact} />}
+      <RowClock sessions={sessions} iconOnly={compact || rateLimited !== null} />
     </>
   );
 }
@@ -280,7 +281,6 @@ export function RowTrailingBadges({ workspace, model }: { workspace: Workspace; 
           Naming…
         </Chip>
       )}
-      {first?.next_wakeup_at && <WakeupCountdown wakeAt={first.next_wakeup_at} reason={first.next_wakeup_reason} />}
       {first?.monitor_active && (
         <Chip
           title={first.monitor_description ? `Monitoring: ${first.monitor_description}` : "Monitoring a background job"}

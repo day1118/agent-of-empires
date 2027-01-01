@@ -2,6 +2,7 @@ import { createContext, Fragment, useContext, useMemo, useState } from "react";
 
 import { MessagePrimitive, useAui, useAuiState } from "@assistant-ui/react";
 import { FileText } from "lucide-react";
+import { useIsWideViewport } from "../../hooks/useIsWideViewport";
 
 import {
   isElicitationAnswersPayload,
@@ -376,14 +377,39 @@ function UserText({ text }: { text: string }) {
   );
 }
 
+const assistantParts = { Text: AssistantText, Reasoning: AssistantReasoning, tools: { Override: AssistantToolCall } };
+
+function MobileAssistantParts() {
+  const parts = useAuiState((s) => s.message.content);
+  const activity: number[] = [];
+  const conversation: number[] = [];
+  parts.forEach((part, index) => {
+    if (part.type === "tool-call" || part.type === "reasoning") activity.push(index);
+    else conversation.push(index);
+  });
+  const renderPart = (index: number) => (
+    <MessagePrimitive.PartByIndex key={index} index={index} components={assistantParts} />
+  );
+  return (
+    <>
+      {conversation.map(renderPart)}
+      {activity.length > 0 && (
+        <details className="my-2 rounded-md border border-surface-700/50">
+          <summary className="min-h-11 cursor-pointer px-3 py-2.5 text-text-secondary">Activity</summary>
+          <div className="px-2 pb-2">{activity.map(renderPart)}</div>
+        </details>
+      )}
+    </>
+  );
+}
+
 export function AssistantMessage() {
+  const wide = useIsWideViewport();
   return (
     <MessagePrimitive.Root className="acp-copy-host group mt-4 mr-auto w-full">
       <MessageTime />
       <div className="text-sm text-text-primary leading-relaxed">
-        <MessagePrimitive.Parts
-          components={{ Text: AssistantText, Reasoning: AssistantReasoning, tools: { Override: AssistantToolCall } }}
-        />
+        {wide ? <MessagePrimitive.Parts components={assistantParts} /> : <MobileAssistantParts />}
       </div>
       <MessageCopyMenu />
     </MessagePrimitive.Root>

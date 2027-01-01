@@ -112,10 +112,10 @@ async function swipe(page: Page, selector: string) {
 
 test("a right swipe on a sidebar page body opens the session drawer", async ({ page }) => {
   await open(page);
-  const scrim = page.getByTestId("sidebar-drawer-scrim");
-  await expect(scrim).toBeHidden();
+  const drawer = page.getByRole("navigation", { name: "Sessions sidebar" });
+  await expect(drawer).toBeHidden();
   await swipe(page, "body");
-  await expect(scrim).toBeVisible();
+  await expect(drawer).toBeVisible();
   // Only `ready` is answered: a hint's reply could settle a page request with the same id.
   const replies = await page
     .frameLocator("[data-testid=plugin-page-frame]")

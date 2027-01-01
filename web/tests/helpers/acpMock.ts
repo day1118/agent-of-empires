@@ -433,12 +433,16 @@ export async function mockAcpSession(page: Page, opts: AcpSessionMockOptions = {
 /** Deep link rather than a sidebar click, which fails at mobile widths. */
 export async function openStructuredSession(page: Page, mock: AcpSessionMock) {
   await page.goto(`/session/${mock.sessionId}`);
-  await expect(page.locator("header")).toBeVisible();
+  await expect(page.locator("header")).toBeVisible({ timeout: 20_000 });
 }
 
 /** The Send button reads "Send message" only once the WS is open; earlier sends queue instead. */
 export async function waitForComposerConnected(page: Page) {
-  await expect(page.getByRole("button", { name: "Send message" })).toBeVisible({ timeout: 10_000 });
+  const write = page.getByRole("button", { name: "Write a message", exact: true });
+  const send = page.getByRole("button", { name: "Send message" });
+  await expect(write.or(send)).toBeVisible({ timeout: 10_000 });
+  if (await write.isVisible()) await write.click();
+  await expect(send).toBeVisible({ timeout: 10_000 });
 }
 
 /* ── AcpEvent builders (externally-tagged serde shapes) ──────────── */

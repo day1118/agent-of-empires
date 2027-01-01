@@ -95,6 +95,7 @@ async function openPhoneComposer(
     r.fulfill({ json: { profile: "default", agent_key: "claude", model: null, pinned: false } }),
   );
   await openStructuredSession(page, mock);
+  await waitForComposerConnected(page);
   await expect(page.getByTestId("composer-options-chip")).toBeVisible({ timeout: 10_000 });
   return mock;
 }
@@ -143,6 +144,10 @@ test("the phone footer keeps mode and options in compact chips on one row", asyn
   expect(modeBox.y + modeBox.height).toBeGreaterThan(sendBox.y);
   expect(sendBox.y + sendBox.height).toBeGreaterThan(modeBox.y);
   expect(await footer.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: "Add to your message" }).tap();
+  const attach = page.getByRole("dialog", { name: "Add to your message" }).getByRole("button", { name: /^Attach/ });
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), attach.tap()]);
+  expect(chooser.isMultiple()).toBe(true);
 });
 
 test("the Mode sheet lists the channel's modes, switches mode and returns focus to the chip", async ({ page }) => {

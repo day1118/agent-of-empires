@@ -56,9 +56,6 @@ import { useFacetFilter } from "./sidebar/useFacetFilter";
 import { useSidebarSelection } from "./sidebar/useSidebarSelection";
 import { useSidebarWidth } from "./sidebar/useSidebarWidth";
 
-/** The phone drawer moves on the iOS sheet curve; reduced motion skips it. */
-const DRAWER_MOTION = "max-md:duration-[400ms] max-md:ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none";
-
 /** Rows of the "Snoozed & archived" section. Outside `rowsId`'s "sidebar-rows-" namespace, so no Group,
  *  whatever its name, can share it. */
 const SUNK_ROWS = "sidebar-sunk-rows";
@@ -104,6 +101,7 @@ interface Props {
   drawer?: boolean;
   /** Phone: the drawer's title is a Home button that calls this. */
   onHome?: () => void;
+  onCloseDrawer?: () => void;
   /** The app's ⋯ items, which a phone's list carries in its title row. */
   menuItems?: OverflowItem[];
   onCreateSession: (repoPath: string) => void;
@@ -172,7 +170,9 @@ export function WorkspaceSidebar(props: Props) {
   const dragClickGuard = useRef<DragClickGuard>(newDragClickGuard());
   useSuppressClickAfterDrag(dragClickGuard);
 
-  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(() => window.innerWidth < 768);
+  const [prioritizeAttention, setPrioritizeAttention] = useState(true);
+  const attentionFirst = !!props.drawer && prioritizeAttention;
   const [filterQuery, setFilterQuery] = useState("");
   const [newGroupOpen, setNewGroupOpen] = useState(false);
   // A momentary triage view of this browser, so it is in memory only and clears with the filter panel.
@@ -228,10 +228,28 @@ export function WorkspaceSidebar(props: Props) {
   const hasFilter = !!q || menuOn || activeNeedsYou;
 
   const [filteredGroups, filteredNested] = useMemo(() => {
-    if (!hasFilter) return [groups, nestedGroups] as const;
     const keep = makeRowFilter(q, pathTest ?? (() => true), sessionTests);
-    return [filterFlat(groups, keep), filterNested(nestedGroups, keep)] as const;
-  }, [hasFilter, q, pathTest, sessionTests, groups, nestedGroups]);
+    const flat = hasFilter ? filterFlat(groups, keep) : groups;
+    const nested = hasFilter ? filterNested(nestedGroups, keep) : nestedGroups;
+    if (!attentionFirst) return [flat, nested] as const;
+
+    const workspaceNeedsYou = ({ workspace }: SidebarWorkspaceView) => workspace.sessions.some(keepsNeedsYou);
+    const groupNeedsYou = (group: SidebarGroup) => group.workspaces.some(workspaceNeedsYou);
+    const orderGroups = (items: SidebarGroup[]) =>
+      items
+        .toSorted((a, b) => Number(groupNeedsYou(b)) - Number(groupNeedsYou(a)))
+        .map((group) => ({
+          ...group,
+          workspaces: group.workspaces.toSorted((a, b) => Number(workspaceNeedsYou(b)) - Number(workspaceNeedsYou(a))),
+        }));
+    const repositoryNeedsYou = ({ subgroups }: NestedSidebarGroup) => subgroups.some(groupNeedsYou);
+    return [
+      orderGroups(flat),
+      nested
+        .toSorted((a, b) => Number(repositoryNeedsYou(b)) - Number(repositoryNeedsYou(a)))
+        .map((entry) => ({ ...entry, subgroups: orderGroups(entry.subgroups) })),
+    ] as const;
+  }, [hasFilter, q, pathTest, sessionTests, groups, nestedGroups, attentionFirst, keepsNeedsYou]);
   // Global, whatever else is on: the chip says how many Sessions Needs you would show.
   const needsYouCount = useMemo(() => shownSessionCount(everyGroup, keepsNeedsYou), [everyGroup, keepsNeedsYou]);
 
@@ -364,13 +382,17 @@ export function WorkspaceSidebar(props: Props) {
       ? "Managed by CityHall."
       : null;
   const pluginDecides = pluginSortActive || facets.activeFacets.length > 0;
-  const rowsDisabled = viewLocked || pluginDecides;
+  const rowsDisabled = viewLocked || pluginDecides || attentionFirst;
   const drag: DragOptions = {
     rowsDisabled,
     repoHeadersDisabled: rowsDisabled || hasFilter,
     // CityHall allows Group moves but not the switch to Custom a drag under another sort makes.
     groupHeadersDisabled:
-      !!readOnly || pluginDecides || hasFilter || (props.canArrangeView === false && props.sort !== "custom"),
+      !!readOnly ||
+      pluginDecides ||
+      hasFilter ||
+      attentionFirst ||
+      (props.canArrangeView === false && props.sort !== "custom"),
     onMoveWorkspace: props.onMoveWorkspace,
     onMoveRepository: props.onMoveRepository,
     onMoveGroup: props.onMoveGroup,
@@ -417,14 +439,7 @@ export function WorkspaceSidebar(props: Props) {
     props.onOpenPalette?.();
   };
 
-  // A phone lists sessions as Muse does, in a drawer under the page, which slides aside to uncover it and hides once
-  // it has slid back. It runs the full height on a solid colour, which iOS 26 extends under its bars. Only hiding is
-  // delayed: a visibility transition starts hidden, so an opening one would refuse focus for its first frame.
-  const phoneClass = props.drawer
-    ? `max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-0 max-md:!w-[var(--aoe-drawer-w)] max-md:pt-[env(safe-area-inset-top)] max-md:bg-surface-950 ${
-        open ? "" : `max-md:invisible max-md:transition-[visibility] ${DRAWER_MOTION}`
-      }`
-    : "max-md:hidden";
+  const phoneClass = props.drawer && open ? "max-md:!w-full max-md:bg-surface-950" : "max-md:hidden";
   return (
     <SidebarCompactContext.Provider value={compact}>
       <div
@@ -470,8 +485,37 @@ export function WorkspaceSidebar(props: Props) {
               filterOpen={filterOpen}
               onToggleFilter={toggleFilter}
               onHome={props.onHome}
-              phoneMenu={props.menuItems && <OverflowMenu items={props.menuItems} phoneFloating appMenu />}
+              phoneMenu={
+                <>
+                  {props.onCloseDrawer && (
+                    <button
+                      type="button"
+                      aria-label="Back to session"
+                      onClick={props.onCloseDrawer}
+                      className="md:hidden size-11 grid place-items-center rounded-full float-control"
+                    >
+                      <X size={18} aria-hidden />
+                    </button>
+                  )}
+                  {props.menuItems && <OverflowMenu items={props.menuItems} phoneFloating appMenu />}
+                </>
+              }
             />
+
+            {props.drawer && (
+              <div className="px-3 pb-2 md:hidden">
+                <button
+                  type="button"
+                  aria-pressed={prioritizeAttention}
+                  onClick={() => setPrioritizeAttention((value) => !value)}
+                  className={`min-h-11 rounded-full border px-3 text-sm ${
+                    prioritizeAttention ? "border-brand-600 text-brand-400" : "border-surface-700 text-text-secondary"
+                  }`}
+                >
+                  Needs you first <span className="ml-1 tabular-nums">{needsYouCount}</span>
+                </button>
+              </div>
+            )}
 
             {filterOpen && !compact && (
               <div className="px-3 pb-2 flex flex-col gap-1.5">

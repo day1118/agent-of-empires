@@ -95,6 +95,29 @@ test.describe("sidebar Groups (#1234)", () => {
   });
 });
 
+test("phone attention ordering preserves Repository and Groups navigation", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installSidebarMocks(page, {
+    sessions: groupedSessions().map((session) =>
+      session.id === "s-r1" ? { ...session, fields: { status: "Waiting" } } : session,
+    ),
+  });
+  await page.goto("/");
+  const headers = page.locator(HEADER);
+  const priority = page.getByRole("button", { name: "Needs you first" });
+  const repository = page.getByTestId("sidebar-group-header").first();
+  await expect(repository).toContainText("project");
+  await expect(headers.nth(1)).toHaveAttribute("data-group-id", /refactor$/);
+  await priority.click();
+  await expect(priority).toHaveAttribute("aria-pressed", "false");
+  await expect(headers.nth(1)).toHaveAttribute("data-group-id", /feature$/);
+  await pickGrouping(page, page.locator(VIEW_TOGGLE), "group");
+  await expect(headers).toHaveCount(2);
+  await priority.click();
+  await expect(headers.first()).toHaveAttribute("data-group-id", "refactor");
+  await expect(page.locator(ROW)).toHaveCount(3);
+});
+
 test.describe("sidebar group header + (#5498)", () => {
   test("opens the wizard on the remembered project with that group, and creates the session in it", async ({
     page,

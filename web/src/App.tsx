@@ -546,10 +546,6 @@ const SESSION_STATE_FEATURE: Partial<Record<SessionStateAction, FeatureUse>> = {
 };
 
 /** Composes the authenticated dashboard and synchronizes its user-scoped UI state. */
-/** The phone drawer pushes the Session aside on the iOS sheet curve; reduced motion skips it. */
-const PUSH_MOTION =
-  "max-md:transition-[translate,border-radius,box-shadow] max-md:duration-[400ms] max-md:ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none";
-
 function AppContent({
   loginRequired,
   onLogout,
@@ -1055,7 +1051,7 @@ function AppContent({
   // drives the shared SnoozeModal. Null when no snooze is in flight.
   const [snoozeTargetId, setSnoozeTargetId] = useState<string | null>(null);
   const [showAbout, setShowAbout] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768 || window.location.pathname === "/");
   const keyboardProxyRef = useRef<HTMLTextAreaElement>(null);
   const [keyboardProxy, setKeyboardProxy] = useState<HTMLTextAreaElement | null>(null);
   const setKeyboardProxyRef = useCallback((element: HTMLTextAreaElement | null) => {
@@ -1368,7 +1364,9 @@ function AppContent({
         // persistent keyboard input keeps the gesture-authorized focus while
         // a terminal is starting; the terminal consumes its input directly
         // rather than attempting a second, unreliable focus transfer.
-        if (isCoarse) {
+        if (singlePane && drawsCards(picked)) {
+          closeKeyboardProxy();
+        } else if (isCoarse) {
           // Claude's alternate-screen startup still loses the first keyboard
           // input on iOS (#3285). Start it as a monitoring view until that
           // separate transport race is fixed; other terminal agents remain
@@ -1426,7 +1424,9 @@ function AppContent({
         navigate(`/session/${encodeURIComponent(picked.id)}`);
         // See handleSelectSession: keep focus on the persistent keyboard input
         // until the selected surface can receive it.
-        if (isCoarse) {
+        if (singlePane && drawsCards(picked)) {
+          closeKeyboardProxy();
+        } else if (isCoarse) {
           if (usableAgentProfile(picked.agent_profile).mobile_monitor_only && !drawsCards(picked)) {
             closeKeyboardProxy();
           } else if (webSettings.autoOpenKeyboard && selectionRaisesKeyboard(picked, drawnSurface(picked))) {
@@ -2129,39 +2129,6 @@ function AppContent({
     },
     [focusMode, fullPageView],
   );
-  // The Session card a phone's drawer pushes aside, and the dim over it.
-  const cardRef = useRef<HTMLDivElement>(null);
-  const scrimRef = useRef<HTMLButtonElement>(null);
-  // Follows a drawer swipe with the finger: inline styles, so a frame costs no render. `null` hands back to the
-  // classes, which then animate from wherever the finger let go.
-  const trackDrawerDrag = useCallback((dx: number | null, open: boolean) => {
-    const card = cardRef.current;
-    const scrim = scrimRef.current;
-    const drawer = document.querySelector<HTMLElement>('[role="navigation"][aria-label="Sessions sidebar"]');
-    if (!card) return;
-    const styled = [card.style, scrim?.style, drawer?.style];
-    if (dx === null) {
-      for (const st of styled) st?.removeProperty("transition");
-      card.style.removeProperty("translate");
-      card.style.removeProperty("border-radius");
-      card.style.removeProperty("box-shadow");
-      scrim?.style.removeProperty("opacity");
-      scrim?.style.removeProperty("visibility");
-      drawer?.style.removeProperty("visibility");
-      return;
-    }
-    const width = drawer?.getBoundingClientRect().width || window.innerWidth * 0.85;
-    const offset = Math.min(width, Math.max(0, (open ? width : 0) + dx));
-    for (const st of styled) st?.setProperty("transition", "none");
-    card.style.translate = `${offset}px 0`;
-    card.style.borderRadius = "28px";
-    card.style.boxShadow = "var(--drawer-card-shadow)";
-    drawer?.style.setProperty("visibility", "visible");
-    if (scrim) {
-      scrim.style.visibility = "visible";
-      scrim.style.opacity = String(offset / width);
-    }
-  }, []);
   // iOS pans the page when the keyboard opens, carrying fixed chrome off the top; the phone header and the strip
   // under the clock follow the visible viewport instead.
   useEffect(() => {
@@ -2189,8 +2156,6 @@ function AppContent({
       settingsOpen: showSettings,
     },
     handleDrawerSwipe,
-    // Only a phone's session drawer, which the page card covers, follows the finger.
-    phoneDrawerTracking ? trackDrawerDrag : undefined,
   );
 
   // Read-only mode hides mutation UI. Guard creation at the handler so every
@@ -2707,7 +2672,7 @@ function AppContent({
                   {surface === "structured" ? (
                     <StructuredSessionStack
                       onDeleteCreating={caps.readOnly ? undefined : handleDeleteSession}
-                      active={!fileShown && conversationShown}
+                      active={!fileShown && conversationShown && !(singlePane && sidebarOpen)}
                       activeSessionId={activeSessionId!}
                       sessions={structuredSessions}
                       persistent={webSettings.persistentStructuredViews}
@@ -3262,8 +3227,7 @@ function AppContent({
     return <div className="h-(--app-height) bg-surface-900 safe-area-inset" />;
   }
 
-  // A phone shows one page at a time, the landing page or a Session, with the session list in a drawer that pushes
-  // the page aside as a card, as Muse and Claude's app do.
+  // A phone gives the session list and the current page the full viewport in turn.
   const phoneDrawer = singlePane && !fullPageView && !focusMode;
   const phoneHome = phoneDrawer && !activeSession;
   const drawerPushed = phoneDrawer && sidebarOpen;
@@ -3355,8 +3319,6 @@ function AppContent({
         >
           <SandboxImageProvider>
             <div
-              // The session drawer's colour on a phone: its home, and behind a Session card the drawer pushes aside, so
-              // nothing lighter shows past the card's rounded edge.
               className={`h-(--app-height) flex flex-col ${phoneDrawer ? "bg-surface-950" : "bg-surface-900"} md:bg-surface-950 md:chrome-canvas text-text-primary overflow-hidden safe-area-inset`}
             >
               {phoneDrawer && (
@@ -3392,6 +3354,9 @@ function AppContent({
                             handleGoDashboard();
                           }
                         : undefined
+                    }
+                    onCloseDrawer={
+                      phoneDrawer && (activeSession || sidebarPluginPage) ? () => setSidebarOpen(false) : undefined
                     }
                     menuItems={appMenu}
                     runtimeEpoch={runtimeEpoch}
@@ -3469,18 +3434,11 @@ function AppContent({
                 )}
 
                 <div
-                  ref={cardRef}
-                  // With a Session open on a phone this is a card over the session drawer: the drawer pushes it aside
-                  // whole, header and all, as clawbolt's and Claude's apps do.
-                  className={`flex-1 flex flex-col min-h-0 min-w-0 ${PUSH_MOTION} ${
+                  className={`flex-1 flex flex-col min-h-0 min-w-0 ${
                     phoneDrawer
-                      ? `max-md:relative max-md:z-10 ${phoneHome && !sidebarPluginPage ? "max-md:bg-surface-950" : "max-md:bg-surface-900"}`
+                      ? `max-md:relative ${phoneHome && !sidebarPluginPage ? "max-md:bg-surface-950" : "max-md:bg-surface-900"}`
                       : ""
-                  } ${
-                    drawerPushed
-                      ? "max-md:translate-x-[var(--aoe-drawer-w)] max-md:rounded-[28px] max-md:overflow-hidden max-md:drawer-card-shadow"
-                      : ""
-                  }`}
+                  } ${drawerPushed ? "max-md:hidden" : ""}`}
                 >
                   {phoneDrawer && (
                     // Heads the card in its flow, so the Session starts under it. Placed by `top`, not a transform, which
@@ -3497,20 +3455,6 @@ function AppContent({
                     </div>
                   )}
                   {renderContent()}
-                  {phoneDrawer && (
-                    // Dims the pushed-aside Session; a tap on it closes the drawer.
-                    <button
-                      ref={scrimRef}
-                      type="button"
-                      tabIndex={-1}
-                      aria-label="Close sessions"
-                      data-testid="sidebar-drawer-scrim"
-                      onClick={() => setSidebarOpen(false)}
-                      className={`md:hidden absolute inset-0 z-40 bg-black/15 cursor-pointer transition-[opacity,visibility] duration-[400ms] motion-reduce:transition-none ${
-                        drawerPushed ? "opacity-100" : "opacity-0 invisible"
-                      }`}
-                    />
-                  )}
                 </div>
               </div>
 

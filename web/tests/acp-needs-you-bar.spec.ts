@@ -3,7 +3,7 @@
 
 import { devices, type Page } from "@playwright/test";
 import { test, expect } from "./helpers/mockedTest";
-import { mockAcpSession, openStructuredSession, waitForComposerConnected } from "./helpers/acpMock";
+import { mockAcpSession, openStructuredSession } from "./helpers/acpMock";
 
 const { defaultBrowserType: _ignored, ...iphone } = devices["iPhone 13"];
 test.use({ ...iphone, viewport: { width: 390, height: 844 } });
@@ -40,7 +40,7 @@ async function openWith(page: Page, approvals: unknown[]) {
     return r.fulfill({ json: {} });
   });
   await openStructuredSession(page, mock);
-  await waitForComposerConnected(page);
+  await expect(page.getByRole("button", { name: "Write a message" })).toBeVisible();
   return decisions;
 }
 

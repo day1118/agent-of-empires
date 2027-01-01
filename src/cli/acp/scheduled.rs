@@ -240,13 +240,15 @@ fn parse_clock(text: &str, now: Timestamp, zone: &TimeZone) -> Result<Timestamp>
         if first > now {
             return Ok(first);
         }
-        let last = Timestamp::from_unix_secs(at.later()?.as_second())
-            .context("Time is out of range.")?;
+        let last =
+            Timestamp::from_unix_secs(at.later()?.as_second()).context("Time is out of range.")?;
         if last > now {
             return Ok(last);
         }
-        ensure!(now - last >= JUST_PASSED,
-            "That local time has just passed. Choose a future time or specify the date and offset.");
+        ensure!(
+            now - last >= JUST_PASSED,
+            "That local time has just passed. Choose a future time or specify the date and offset."
+        );
         date = date.checked_add(period)?;
     }
 }

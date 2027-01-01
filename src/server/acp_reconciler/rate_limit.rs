@@ -964,11 +964,7 @@ async fn reap_rate_limit_resumes_at(
             continue;
         };
         let on_parked_account = on_parked_account(&row, &park);
-        let account = if failover_settings.enabled && on_parked_account {
-            failover::reported_wake(state, &row, &calendar.view()).await
-        } else {
-            failover::Reported::default()
-        };
+        let account = reported_account(state, &row, &park, &calendar, &failover_settings).await;
         let scheduled_at = calendar.scheduled_at(&account, streak);
         let first_sight = park.last_resume_attempt_ms.is_none();
         if workerless && failover_settings.enabled && first_sight && !park.legacy_unqualified {
@@ -1171,28 +1167,52 @@ pub(super) async fn holds_due_schedule(state: &Arc<AppState>, id: &str, now: Tim
         Ok(Known(None) | Indeterminate) => return false,
         Err(_) => return true,
     };
-    let profile = state
-        .instances
-        .read()
+    let row = {
+        let rows = state.instances.read().await;
+        rows.iter().find(|row| row.id == id).cloned()
+    };
+    let Some(row) = row else { return true };
+    let (auto_resume, failover_settings) =
+        resolve_per_profile(std::iter::once(row.source_profile.clone()), |c| {
+            (c.acp.rate_limit_auto_resume, failover::Settings::of(c))
+        })
         .await
-        .iter()
-        .find(|row| row.id == id)
-        .map(|row| row.source_profile.clone());
-    let auto_resume = resolve_per_profile(profile.into_iter(), |config| {
-        config.acp.rate_limit_auto_resume
-    })
-    .await
-    .into_values()
-    .next()
-    .unwrap_or_default();
-    // The interrupted message goes first: a new prompt would end the park and drop its replay.
-    if auto_resume && !park.cap_reached {
+        .remove(&row.source_profile)
+        .unwrap_or_default();
+    let streak = release_streak(state, id, &park).await;
+    let has_replay = query_control(
+        &state.acp_event_store,
+        id,
+        "scheduled prompt interrupted turn",
+        |store, id| {
+            let prompt = store.rate_limited_turn_prompt(id)?;
+            let agent_turn = store.rate_limit_interrupted_agent_turn(id)?;
+            Ok(matches!(prompt, Known(Some(_))) || matches!(agent_turn, Known(true)))
+        },
+    )
+    .await;
+    // The interrupted turn goes first: a new prompt would end the park and drop its replay.
+    // Without a budget or a turn to replay, nothing else would end the hold.
+    if auto_resume && !park.cap_reached && streak.is_ok() && matches!(has_replay, Ok(true)) {
         return true;
     }
-    let Ok(streak) = release_streak(state, id, &park).await else {
-        return true;
-    };
-    now < ParkCalendar::new(&park).scheduled_at(&failover::Reported::default(), streak)
+    let calendar = ParkCalendar::new(&park);
+    let account = reported_account(state, &row, &park, &calendar, &failover_settings).await;
+    now < calendar.scheduled_at(&account, streak.unwrap_or(0))
+}
+
+async fn reported_account(
+    state: &Arc<AppState>,
+    row: &crate::session::Instance,
+    park: &RateLimitPark,
+    calendar: &ParkCalendar,
+    settings: &failover::Settings,
+) -> failover::Reported {
+    if settings.enabled && on_parked_account(row, park) {
+        failover::reported_wake(state, row, &calendar.view()).await
+    } else {
+        failover::Reported::default()
+    }
 }
 
 fn on_parked_account(row: &crate::session::Instance, park: &RateLimitPark) -> bool {
@@ -1349,6 +1369,38 @@ mod tests {
             })
             .await;
         }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_park_with_nothing_to_replay_holds_a_schedule_only_until_its_reset() {
+        let id = "scheduled-no-replay";
+        let (_home, state, _project) = test_state(id);
+        enable_auto_resume(true);
+        let now = Timestamp::now();
+        let minute = crate::time::Duration::minutes(1);
+        let limit = Event::RateLimit {
+            info: RateLimitInfo {
+                status: "limited".into(),
+                resets_at: Some(now + minute),
+                kind: "rate_limit".into(),
+            },
+        };
+        let stopped = crate::acp::state::test_support::stopped("rate_limited");
+        let store = &state.acp_event_store;
+        for (seq, event) in [(1, &limit), (2, &stopped)] {
+            let metadata = crate::acp::event_sender::EventMetadata::host(event);
+            store
+                .record_quota_calendar_at(id, seq, event, &metadata, now.as_millis(), None)
+                .unwrap();
+        }
+        assert_eq!(store.rate_limited_turn_prompt(id).unwrap(), Known(None));
+        assert_eq!(
+            store.rate_limit_interrupted_agent_turn(id).unwrap(),
+            Known(false)
+        );
+        assert!(holds_due_schedule(&state, id, now).await);
+        assert!(!holds_due_schedule(&state, id, now + minute + minute).await);
     }
 
     #[tokio::test]

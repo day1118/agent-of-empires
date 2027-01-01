@@ -24,7 +24,13 @@ import {
 import { newRandomId } from "../../lib/randomId";
 import { reportError } from "../../lib/toastBus";
 import type { ComposerField } from "./composerField";
-import type { AcpState, PromptAttachmentInput, PromptCapabilities, QueuedPrompt } from "../../lib/acpTypes";
+import type {
+  AcpState,
+  PromptAttachmentInput,
+  PromptCapabilities,
+  QueuedPrompt,
+  RateLimitInfo,
+} from "../../lib/acpTypes";
 import { isImeComposing } from "../../lib/ime";
 import { isIOS, isStandalone } from "../../lib/platform";
 import { sessionEntries } from "../../lib/pluginUi";
@@ -151,6 +157,7 @@ interface Props {
   /** The composer is folded away. */
   dictationOff?: boolean;
   scheduled?: ReturnType<typeof useScheduledPrompts>;
+  parkedLimit?: RateLimitInfo | null;
 }
 
 const STOP_AND_SAVE = "Stop and save";
@@ -903,6 +910,7 @@ export function Composer(props: Props) {
                     pending={scheduled.pending}
                     attachments={props.pendingAttachments.length > 0}
                     save={saveForLater}
+                    parkedLimit={props.parkedLimit}
                     retry={scheduleAttempt ? { dueAt: scheduleAttempt.dueAt } : undefined}
                   />
                 )}

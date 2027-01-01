@@ -7,9 +7,18 @@ import { ScheduledPromptRows, SendLaterMenu } from "./ScheduledPrompts";
 const START = new Date("2026-03-01T10:00:00Z").getTime();
 const MINUTE = 60_000;
 
-function renderMenu(retry?: { dueAt: string | null }) {
+function renderMenu(retry?: { dueAt: string | null }, parkedLimit?: { resets_at: string | null; kind: string }) {
   const save = vi.fn(async (_dueAt: string | null) => true);
-  render(<SendLaterMenu disabled={false} pending={false} attachments={false} save={save} retry={retry} />);
+  render(
+    <SendLaterMenu
+      disabled={false}
+      pending={false}
+      attachments={false}
+      save={save}
+      retry={retry}
+      parkedLimit={parkedLimit && { status: "Usage limit reached", ...parkedLimit }}
+    />,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Send options" }));
   return save;
 }
@@ -54,11 +63,35 @@ describe("SendLaterMenu", () => {
     expect(screen.getByRole("alert").textContent).toBe("Choose a time in the future.");
   });
 
+  it.each([
+    ["five_hour", "5h"],
+    ["seven_day", "Weekly"],
+    ["seven_day_opus", "Weekly Opus"],
+    ["seven_day_sonnet", "Weekly Sonnet"],
+    ["rate_limit", ""],
+  ])("shows the scheduled time for %s and saves it in one click", async (kind, label) => {
+    const resets_at = new Date(START + MINUTE + 30_000).toISOString();
+    const due = new Date(START + 2 * MINUTE + 30_000);
+    const time = due.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    const save = renderMenu(undefined, { resets_at, kind });
+    const option = screen.getByRole("button", { name: `After reset ${label ? `${label} · ` : ""}${time}` });
+    await act(async () => fireEvent.click(option));
+    expect(save).toHaveBeenCalledExactlyOnceWith(due.toISOString());
+  });
+
+  it("hides the reset choice as soon as the reported reset passes", () => {
+    renderMenu(undefined, { resets_at: new Date(START + MINUTE).toISOString(), kind: "five_hour" });
+    expect(screen.getByRole("button", { name: /After reset/ })).toBeTruthy();
+    act(() => vi.advanceTimersByTime(MINUTE));
+    expect(screen.queryByRole("button", { name: /After reset/ })).toBeNull();
+  });
+
   it("offers only the original save while its outcome is unknown", () => {
     const dueAt = new Date(START - 5 * MINUTE).toISOString();
-    const save = renderMenu({ dueAt });
+    const save = renderMenu({ dueAt }, { resets_at: new Date(START + MINUTE).toISOString(), kind: "five_hour" });
     expect(screen.queryByRole("button", { name: /In 15 min/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Hold for later" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /After reset/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Retry saving/ }));
     expect(save).toHaveBeenCalledWith(dueAt);
   });

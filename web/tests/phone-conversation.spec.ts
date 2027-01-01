@@ -76,6 +76,41 @@ test("a tap elsewhere closes Send options, and new text does not bring it back",
   await expect(menu).toBeHidden();
 });
 
+test("After reset fits on one line in the phone and desktop Send later menu", async ({ page }, info) => {
+  const mock = await mockAcpSession(page, {
+    title: "Garden planner",
+    nativeAvailable: false,
+    promptWakeEligible: true,
+    workerState: "absent",
+    reducedState: {
+      rate_limit_park: "armed",
+      rate_limit: {
+        status: "Weekly Sonnet limit reached",
+        resets_at: new Date(Date.now() + 3_600_000).toISOString(),
+        kind: "seven_day_sonnet",
+      },
+    },
+    initialEvents: [stopped("rate_limited")],
+  });
+  await page.route("**/acp/scheduled-prompts", (r) => r.fulfill({ json: [] }));
+  await openStructuredSession(page, mock);
+  const composer = page.locator("[data-session-composer]");
+  for (const layout of ["phone", "desktop"]) {
+    if (layout === "desktop") await page.setViewportSize({ width: 1440, height: 900 });
+    await composer.locator("textarea").fill("Review the garden plan");
+    const options = composer.getByRole("button", { name: "Send options" });
+    await options.click();
+    const menu = page.getByRole("group", { name: "Send later" });
+    const row = menu.getByRole("button", { name: /After reset Weekly Sonnet/ });
+    await expect(row).toBeInViewport();
+    expect(await row.evaluate((el) => el.scrollWidth)).toBe(await row.evaluate((el) => el.clientWidth));
+    await expect(row).toHaveCSS("white-space", "nowrap");
+    await info.attach(`after-reset-${layout}`, { body: await menu.screenshot(), contentType: "image/png" });
+    await options.press("Escape");
+    await expect(menu).toBeHidden();
+  }
+});
+
 test("Escape in a dialog over Send options leaves the menu and the focus alone", async ({ page }) => {
   await keepFocusOnTap(page);
   await page.route("**/acp/scheduled-prompts", (r) => r.fulfill({ json: [] }));

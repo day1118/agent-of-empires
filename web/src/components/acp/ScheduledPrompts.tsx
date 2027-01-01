@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import type { RateLimitInfo } from "../../lib/acpTypes";
 import { BUTTON_GHOST_SM, BUTTON_PRIMARY_SM, INPUT, MENU, MENU_ITEM } from "../../lib/surfaces";
 
 import { useOutsideDismiss } from "../useOutsideDismiss";
@@ -12,6 +13,14 @@ const presets = [
   { minutes: 60, label: "1 hour" },
   { minutes: 120, label: "2 hours" },
 ];
+
+const RESET_MARGIN_MS = 60_000;
+const resetLabels = new Map([
+  ["five_hour", "5h"],
+  ["seven_day", "Weekly"],
+  ["seven_day_opus", "Weekly Opus"],
+  ["seven_day_sonnet", "Weekly Sonnet"],
+]);
 
 function localDateTime(value: string | null): string {
   if (!value) return "";
@@ -29,6 +38,7 @@ export function SendLaterMenu({
   save,
   attachments,
   retry,
+  parkedLimit,
 }: {
   disabled: boolean;
   pending: boolean;
@@ -36,6 +46,7 @@ export function SendLaterMenu({
   attachments: boolean;
   /** An earlier save whose outcome is unknown; only it can be retried. */
   retry?: { dueAt: string | null };
+  parkedLimit?: RateLimitInfo | null;
 }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState(false);
@@ -98,7 +109,7 @@ export function SendLaterMenu({
       </button>
       {open && (
         <div
-          className={`${MENU} absolute bottom-full right-0 z-30 mb-2 w-64`}
+          className={`${MENU} absolute bottom-full right-0 z-30 mb-2 w-72 max-w-[calc(100vw-2rem)]`}
           role="group"
           aria-label="Send later"
           onPointerEnter={refreshClock}
@@ -126,6 +137,7 @@ export function SendLaterMenu({
                 setWhen(value);
                 setInvalid("");
               }}
+              parkedLimit={parkedLimit}
               invalid={invalid}
               scheduleCustom={scheduleCustom}
             />
@@ -143,6 +155,7 @@ function SendLaterChoices({
   toggleCustom,
   when,
   setWhen,
+  parkedLimit,
   invalid,
   scheduleCustom,
 }: {
@@ -152,10 +165,21 @@ function SendLaterChoices({
   toggleCustom: () => void;
   when: string;
   setWhen: (value: string) => void;
+  parkedLimit?: RateLimitInfo | null;
   invalid: string;
   scheduleCustom: () => void;
 }) {
   const now = useNow();
+  const resetAt = Date.parse(parkedLimit?.resets_at ?? "");
+  const resetDue = new Date(resetAt + RESET_MARGIN_MS);
+  const limitLabel = resetLabels.get(parkedLimit?.kind ?? "");
+  const resetDetail = `${limitLabel ? `${limitLabel} · ` : ""}${formatTime(resetDue)}`;
+
+  function scheduleAfterReset() {
+    if (resetAt > Date.now()) void submit(resetDue.toISOString());
+    else refreshClock();
+  }
+
   return (
     <>
       <button type="button" className={MENU_ITEM} disabled={pending} onClick={() => void submit(null)}>
@@ -177,6 +201,18 @@ function SendLaterChoices({
           </button>
         );
       })}
+      {parkedLimit?.kind !== "billing_error" && resetAt > now && (
+        <button
+          type="button"
+          className={`${MENU_ITEM} whitespace-nowrap`}
+          aria-label={`After reset ${resetDetail}`}
+          disabled={pending}
+          onClick={scheduleAfterReset}
+        >
+          <span>After reset</span>
+          <span className="ml-auto text-xs text-text-dim">{resetDetail}</span>
+        </button>
+      )}
       <button type="button" className={MENU_ITEM} disabled={pending} onClick={toggleCustom}>
         Pick a time…
       </button>
@@ -189,6 +225,7 @@ function SendLaterChoices({
             value={when}
             onChange={(event) => setWhen(event.target.value)}
           />
+          <p className="text-meta text-secondary">This time stays fixed. A usage-limit pause may delay sending.</p>
           {invalid && (
             <p role="alert" className="text-xs text-status-error">
               {invalid}

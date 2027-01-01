@@ -54,6 +54,7 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
       - name: Test saved messages and usage limits
         run: |
+          npm ci --prefix acp-worker/test-shim
           mkdir -p target/ci-web-dist
           echo '<!doctype html>' > target/ci-web-dist/index.html
           export AOE_WEB_DIST="$PWD/target/ci-web-dist"

@@ -26,6 +26,7 @@
 {"kind":"canonical","variant":"ConfigOptionsUpdated","event":{"ConfigOptionsUpdated":{"options":[{"id":"i","name":"n","description":"d","category":"model","current_value":"v","options":[{"value":"v","name":"V","description":"d"}]}]}}}
 {"kind":"canonical","variant":"ConfigOptionSwitchFailed","event":{"ConfigOptionSwitchFailed":{"config_id":"i","value":"v","reason":"r"}}}
 {"kind":"canonical","variant":"AuthStatusUpdated","event":{"AuthStatusUpdated":{"status":{"kind":"account","label":"l","detail":"d","account":{"email":"e","organization":"o","plan":"p"}}}}}
+{"kind":"canonical","variant":"QuotaResetsUpdated","event":{"QuotaResetsUpdated":{"resets":[{"kind":"five_hour","resets_at":"2026-01-01T00:00:00Z"}]}}}
 {"kind":"canonical","variant":"RawAgentUpdate","event":{"RawAgentUpdate":{"payload":{"a":1}}}}
 {"kind":"canonical","variant":"BackgroundAgentLaunched","event":{"BackgroundAgentLaunched":{"agent_id":"a","tool_call_id":"t","description":"d","prompt":"p","model":"m","output_file":"/o","workflow":{"run_id":"r","name":"n","phase":"p"},"started_at":"2026-01-02T03:04:05Z"}}}
 {"kind":"canonical","variant":"BackgroundAgentProgress","event":{"BackgroundAgentProgress":{"agent_id":"a","status":"running","tool_count":1,"tools":[{"id":"x","name":"Read","title":"t","ok":true,"started_at":"2026-01-02T03:04:05Z","ended_at":"2026-01-02T03:04:05Z"}],"last_tool":"l","last_text":"t","at":"2026-01-02T03:04:05Z"}}}

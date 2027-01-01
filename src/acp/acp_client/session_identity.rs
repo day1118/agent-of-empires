@@ -26,7 +26,7 @@ use crate::acp::control_protocol::{
     MAX_NATIVE_LOSS_FRAME_BYTES,
 };
 use crate::acp::establishment::NativeRequestContext;
-use crate::acp::state::{AuthStatus, AUTH_STATUS_UPDATE_METHOD};
+use crate::acp::state::{AuthStatus, AUTH_STATUS_UPDATE_METHOD, QUOTA_STATUS_UPDATE_METHOD};
 
 // Cover the producer's ordinary queue, bootstrap slots and retained items.
 // Charge original control wire bytes; typed JSON can expand their representation.
@@ -105,6 +105,7 @@ pub(super) enum SessionIngressNotification {
     AutonomousSnapshot(serde_json::Value),
     /// Raw params retain trusted frame metadata until transport-aware decode.
     AuthStatus(serde_json::Value),
+    QuotaStatus(serde_json::Value),
     /// Runner-shed adapter frames, injected where they were dropped so their
     /// numbers credit in stream order.
     AdapterFramesShed(u64),
@@ -125,6 +126,7 @@ impl JsonRpcMessage for SessionIngressNotification {
             || PromptCompletedMarker::matches_method(method)
             || NativeChannelLostMarker::matches_method(method)
             || method == AUTH_STATUS_UPDATE_METHOD
+            || method == QUOTA_STATUS_UPDATE_METHOD
             || crate::acp::control_protocol::NativeAutonomousPhase::from_method(method).is_some()
             || method == crate::acp::control_protocol::NATIVE_AUTONOMOUS_SNAPSHOT_METHOD
             || method == ADAPTER_FRAMES_SHED_METHOD
@@ -137,6 +139,7 @@ impl JsonRpcMessage for SessionIngressNotification {
             Self::PromptCompleted(marker) => marker.method(),
             Self::NativeLost(marker) => marker.method(),
             Self::AuthStatus(_) => AUTH_STATUS_UPDATE_METHOD,
+            Self::QuotaStatus(_) => QUOTA_STATUS_UPDATE_METHOD,
             Self::Autonomous(phase, _) => phase.method(),
             Self::AutonomousSnapshot(_) => {
                 crate::acp::control_protocol::NATIVE_AUTONOMOUS_SNAPSHOT_METHOD
@@ -151,7 +154,9 @@ impl JsonRpcMessage for SessionIngressNotification {
             Self::Replayed(marker) => marker.to_untyped_message(),
             Self::PromptCompleted(marker) => marker.to_untyped_message(),
             Self::NativeLost(marker) => marker.to_untyped_message(),
-            Self::AuthStatus(params) => UntypedMessage::new(self.method(), params),
+            Self::AuthStatus(params) | Self::QuotaStatus(params) => {
+                UntypedMessage::new(self.method(), params)
+            }
             Self::Autonomous(_, params) => UntypedMessage::new(self.method(), params),
             Self::AutonomousSnapshot(params) => UntypedMessage::new(self.method(), params),
             Self::AdapterFramesShed(count) => {
@@ -181,6 +186,9 @@ impl JsonRpcMessage for SessionIngressNotification {
         }
         if method == AUTH_STATUS_UPDATE_METHOD {
             return Ok(Self::AuthStatus(params.clone()));
+        }
+        if method == QUOTA_STATUS_UPDATE_METHOD {
+            return Ok(Self::QuotaStatus(params.clone()));
         }
         if method == crate::acp::control_protocol::NATIVE_AUTONOMOUS_SNAPSHOT_METHOD {
             return Ok(Self::AutonomousSnapshot(params.clone()));
@@ -257,6 +265,19 @@ impl SessionIngressNotification {
             },
             wire_bytes,
         ))
+    }
+
+    /// Splits the daemon reader's evidence off a connection-level payload.
+    pub(super) fn decode_quota(
+        mut params: serde_json::Value,
+        control_transport: bool,
+    ) -> agent_client_protocol::Result<(
+        serde_json::Value,
+        crate::acp::control_protocol::NativeNotifyEvidence,
+    )> {
+        let metadata = take_control_metadata(&mut params, control_transport)?;
+        let evidence = metadata.map_or_else(Default::default, |metadata| metadata.evidence);
+        Ok((params, evidence))
     }
 
     pub(super) fn decode_auth(

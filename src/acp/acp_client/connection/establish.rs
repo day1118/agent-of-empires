@@ -175,11 +175,17 @@ pub(super) async fn establish(
         shared.emit(Event::AuthStatusUpdated { status: None }).await;
     }
     let initialized = async {
+        let mut reports_quota = false;
         let init: InitializeResponse = match ctx.control.as_ref() {
             Some(control) => {
                 let params = serde_json::to_value(build_initialize_request(shared.profile))
                     .map_err(|e| acp_internal_error(format!("serialize initialize params: {e}")))?;
-                serde_json::from_value(control.initialize(params).await?).map_err(|e| {
+                let result = control.initialize(params).await?;
+                // The typed response drops this unstable capability.
+                reports_quota = result
+                    .pointer("/agentCapabilities/quota")
+                    .is_some_and(serde_json::Value::is_object);
+                serde_json::from_value(result).map_err(|e| {
                     acp_internal_error(format!("deserialize initialize result: {e}"))
                 })?
             }
@@ -194,11 +200,11 @@ pub(super) async fn establish(
             .await
             .into_result()?,
         };
-        Ok::<_, agent_client_protocol::Error>(init)
+        Ok::<_, agent_client_protocol::Error>((init, reports_quota))
     }
     .await;
-    let init = match initialized {
-        Ok(init) => init,
+    let (init, reports_quota) = match initialized {
+        Ok(initialized) => initialized,
         Err(error) => {
             if matches!(ctx.mode, ConnectMode::Fresh) {
                 shared
@@ -394,6 +400,9 @@ pub(super) async fn establish(
     session.apply_default_effort().await;
     session.apply_default_model_config().await;
     shared.connection_state.finish_bootstrap();
+    if reports_quota {
+        shared.request_quota_status(&session.connection);
+    }
     if session.control.is_none()
         && adopted_turn
         && live_recovery.is_none()

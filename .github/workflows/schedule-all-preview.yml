@@ -44,3 +44,13 @@ jobs:
       - name: Check formatting
         if: always()
         run: cargo fmt --all -- --check
+  quota-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+      - name: Test saved messages and usage limits
+        run: cargo test --locked --lib -- acp_reconciler scheduled_prompts

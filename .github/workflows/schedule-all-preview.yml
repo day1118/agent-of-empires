@@ -53,4 +53,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/rust-toolchain
       - name: Test saved messages and usage limits
-        run: cargo test --locked --lib -- acp_reconciler scheduled_prompts
+        run: |
+          mkdir -p target/ci-web-dist
+          echo '<!doctype html>' > target/ci-web-dist/index.html
+          export AOE_WEB_DIST="$PWD/target/ci-web-dist"
+          cargo test --locked -p agent-of-empires --features web --lib -- --test-threads=1 acp_reconciler::rate_limit scheduled_prompts

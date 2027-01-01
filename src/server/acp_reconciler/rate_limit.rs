@@ -1330,7 +1330,12 @@ mod tests {
                     let id = live.id().to_owned();
                     enable_auto_resume(auto_resume);
                     let interrupted = live.start_prompt("interrupted").await;
-                    live.finish_prompt(&interrupted, Some("rate_limit")).await;
+                    let refusal = serde_json::json!({
+                        "jsonrpc": "2.0", "id": interrupted["id"],
+                        "error": {"code": -32003, "message": "Usage limit reached",
+                            "data": {"poolId": "codex"}}
+                    });
+                    live.finish_prompt_with(refusal, "rate_limited").await;
                     live.state
                         .session_service
                         .update_scheduled_prompt(

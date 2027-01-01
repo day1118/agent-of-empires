@@ -964,7 +964,6 @@ impl ManagedControlSession {
                 serde_json::json!({"jsonrpc":"2.0","id":request["id"],"result":{"stopReason":"end_turn"}})
             }
         };
-        self.native.send(response).await;
         let reason = if error_kind == Some("rate_limit") {
             "rate_limited"
         } else if error_kind.is_some() {
@@ -972,6 +971,11 @@ impl ManagedControlSession {
         } else {
             "prompt_complete"
         };
+        self.finish_prompt_with(response, reason).await;
+    }
+
+    pub(crate) async fn finish_prompt_with(&mut self, response: serde_json::Value, reason: &str) {
+        self.native.send(response).await;
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 let event = self

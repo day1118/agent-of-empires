@@ -55,8 +55,33 @@ fn flattened_error(message: &str) -> Option<(&str, String)> {
     ))
 }
 
-/// A captured rejected-window epoch is the authority on the reset; without one
-/// the reset and window come from the status text (`refine_from_status`).
+/// ACP's "Quota exceeded".
+const QUOTA_EXCEEDED: agent_client_protocol::ErrorCode =
+    agent_client_protocol::ErrorCode::new(-32003);
+
+/// The limit an ACP quota error names. Without a pool it is a spend cap, or another agent's
+/// own use of the code, and stays a plain error.
+fn quota_exceeded(
+    err: &agent_client_protocol::Error,
+    now: crate::time::Timestamp,
+) -> Option<CapturedReset> {
+    let data = err.data.as_ref()?;
+    if err.code != QUOTA_EXCEEDED || !data.get("poolId")?.is_string() {
+        return None;
+    }
+    let resets_at = data
+        .get("resetsAt")
+        .and_then(|at| crate::time::Timestamp::parse_rfc3339(at.as_str()?).ok())
+        .filter(|at| *at > now);
+    Some(CapturedReset {
+        window: String::new(),
+        resets_at,
+    })
+}
+
+/// The later of a captured rejected window and a quota error's own reset is the authority
+/// on the reset; without either, the reset and window come from the status text
+/// (`refine_from_status`).
 pub(crate) fn classify_rate_limit_error(
     err: &agent_client_protocol::Error,
     captured: Option<&CapturedReset>,
@@ -65,15 +90,21 @@ pub(crate) fn classify_rate_limit_error(
     let Some(data) = &err.data else {
         return classify_rate_limit_from_message(&err.message, captured, now);
     };
+    let quota = quota_exceeded(err, now);
     let kind = if let Some(kind) = data.get("errorKind") {
         kind.as_str()?
-    } else if data.get("codexErrorInfo")?.as_str()? == "usageLimitExceeded" {
+    } else if quota.is_some() || data.get("codexErrorInfo")?.as_str()? == "usageLimitExceeded" {
         "rate_limit"
     } else {
         return None;
     };
     let kind = *ACCOUNT_LIMIT_KINDS.iter().find(|k| **k == kind)?;
-    Some(limit_info(&err.message, kind, captured, now))
+    // On a tie the captured window wins, because it has a name.
+    let latest = [quota.as_ref(), captured]
+        .into_iter()
+        .flatten()
+        .max_by_key(|limit| limit.resets_at);
+    Some(limit_info(&err.message, kind, latest, now))
 }
 
 /// Fallback for an outer error that kept only the serialized `errorKind`.
@@ -676,6 +707,45 @@ mod tests {
         let info = classify_rate_limit_error(&usage_limit, Some(&captured), now()).unwrap();
         assert_eq!(info.kind, captured.window);
         assert_eq!(info.resets_at, captured.resets_at);
+    }
+
+    /// A quota error parks only when it names a pool, and its reset counts only while ahead.
+    #[test]
+    fn quota_exceeded_parks_on_its_named_pool() {
+        const AT: &str = "2026-11-17T09:00:00.000Z";
+        let reset = utc(AT);
+        let window = |name: &str, resets_at| CapturedReset {
+            window: name.into(),
+            resets_at,
+        };
+        let session = window("five_hour", utc("2026-11-16T12:00:00Z"));
+        let weekly = window("seven_day", reset);
+        let codex = |at: &str| json!({ "poolId": "codex", "resetsAt": at });
+        let claude = json!({ "poolId": "plan", "resetsAt": AT, "errorKind": "rate_limit" });
+        let no_reset = json!({ "poolId": "codex" });
+        let no_pool = json!({ "resetsAt": AT });
+        let no_data = serde_json::Value::Null;
+        let undated = Some(("rate_limit", None));
+        let dated = Some(("rate_limit", reset));
+        // (case, code, data, captured window, parked kind and reset)
+        let cases = [
+            ("codex", -32003, codex(AT), None, dated),
+            ("no reset", -32003, no_reset, None, undated),
+            ("past", -32003, codex("2026-11-16T09:59:00Z"), None, undated),
+            ("unreadable", -32003, codex("soon"), None, undated),
+            ("no data", -32003, no_data, None, None),
+            ("no pool", -32003, no_pool, None, None),
+            ("another code", -32603, codex(AT), None, None),
+            ("later", -32003, claude.clone(), Some(&session), dated),
+            ("same", -32003, claude, Some(&weekly), Some(("seven_day", reset))),
+        ];
+        for (case, code, data, captured, want) in cases {
+            let mut error = agent_client_protocol::Error::new(code, "You've hit your usage limit");
+            error.data = Some(data).filter(|data| !data.is_null());
+            let info = classify_rate_limit_error(&error, captured, now());
+            let got = info.as_ref().map(|i| (i.kind.as_str(), i.resets_at));
+            assert_eq!(got, want, "{case}");
+        }
     }
 
     #[test]

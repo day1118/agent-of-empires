@@ -1,0 +1,50 @@
+#!/bin/sh
+# Usage: aoe-preview config   register the fake agent, before the server starts
+#        aoe-preview seed     create a session with saved messages, once it is up
+set -eu
+title='Scheduling preview'
+config_dir="$HOME/.config/agent-of-empires"
+
+aoe_cli() { timeout 60 aoe --no-autostart "$@"; }
+
+session_id() {
+	aoe_cli list --json | jq -r --arg title "$title" \
+		'[.. | objects | select(.title? == $title) | .id][0] // empty'
+}
+
+case "${1:-}" in
+config)
+	install -d -m 0700 "$HOME/.config" "$config_dir"
+	[ -f "$config_dir/config.toml" ] || cat >"$config_dir/config.toml" <<'C'
+[session.custom_agents]
+"fake" = "node /opt/aoe-preview/agent.mjs"
+
+[session.agent_acp_cmd]
+"fake" = "node /opt/aoe-preview/agent.mjs"
+C
+	;;
+seed)
+	n=0
+	until curl -fsS -m 3 -o /dev/null http://127.0.0.1:8080/api/login/status 2>/dev/null; do
+		n=$((n + 1))
+		[ "$n" -lt 60 ] || { echo "aoe-preview: server did not start" >&2; exit 1; }
+		sleep 1
+	done
+	[ -z "$(session_id)" ] || exit 0
+	aoe_cli add --scratch --tool fake --structured-view --launch --title "$title"
+	id=$(session_id)
+	n=0
+	until [ "$(aoe_cli session show "$id" --json | jq -r .status)" = idle ]; do
+		n=$((n + 1))
+		[ "$n" -lt 60 ] || { echo "aoe-preview: session did not become idle" >&2; exit 1; }
+		sleep 1
+	done
+	aoe_cli acp prompt "$id" 'Saved by --after: check the build' --after 30m
+	aoe_cli acp prompt "$id" 'Saved by --at: morning summary' --at "$(date -d 'tomorrow 09:00' --iso-8601=seconds)"
+	aoe_cli acp scheduled list "$id"
+	;;
+*)
+	echo "usage: aoe-preview config|seed" >&2
+	exit 2
+	;;
+esac

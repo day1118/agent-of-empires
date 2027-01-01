@@ -1,0 +1,33 @@
+name: Preview smoke
+on:
+  push:
+    branches: [preview-smoke]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        auto_resume: ['true', 'false']
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '22'
+      - name: Install preview files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 53078938645 -R "$GITHUB_REPOSITORY" -n aoe-linux-x86_64-debug -D /tmp/dl
+          sudo tar -xzf /tmp/dl/*.tar.gz -C /usr/local/bin
+          sudo mkdir /opt/aoe-preview
+          { sed 's/const turn = nextTurn();/const turn = previewTurn(params);/' web/tests/helpers/fakeAcpAgent.mjs; echo 'import { previewTurn } from "./limit-demo.mjs";'; } | sudo tee /opt/aoe-preview/agent.mjs > /dev/null
+          sudo cp smoke/limit-demo.mjs /opt/aoe-preview/
+          command -v tmux || { sudo apt-get update -q; sudo apt-get install -yq tmux; }
+      - run: bash smoke/repro.sh ${{ matrix.auto_resume }}

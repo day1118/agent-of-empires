@@ -1373,18 +1373,13 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
-    async fn a_park_with_nothing_to_replay_holds_a_schedule_only_until_its_reset() {
+    async fn a_park_with_nothing_to_replay_holds_a_schedule_only_for_its_wait() {
         let id = "scheduled-no-replay";
         let (_home, state, _project) = test_state(id);
         enable_auto_resume(true);
         let now = Timestamp::now();
-        let minute = crate::time::Duration::minutes(1);
         let limit = Event::RateLimit {
-            info: RateLimitInfo {
-                status: "limited".into(),
-                resets_at: Some(now + minute),
-                kind: "rate_limit".into(),
-            },
+            info: RateLimitInfo::undated(),
         };
         let stopped = crate::acp::state::test_support::stopped("rate_limited");
         let store = &state.acp_event_store;
@@ -1400,7 +1395,8 @@ mod tests {
             Known(false)
         );
         assert!(holds_due_schedule(&state, id, now).await);
-        assert!(!holds_due_schedule(&state, id, now + minute + minute).await);
+        let waited = now + crate::time::Duration::seconds(RATE_LIMIT_UNKNOWN_RESET_RETRY_SECS);
+        assert!(!holds_due_schedule(&state, id, waited).await);
     }
 
     #[tokio::test]

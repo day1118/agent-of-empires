@@ -109,7 +109,7 @@ export function SendLaterMenu({
       </button>
       {open && (
         <div
-          className={`${MENU} absolute bottom-full right-0 z-30 mb-2 w-64`}
+          className={`${MENU} absolute bottom-full right-0 z-30 mb-2 w-72 max-w-[calc(100vw-2rem)]`}
           role="group"
           aria-label="Send later"
           onPointerEnter={refreshClock}
@@ -173,6 +173,13 @@ function SendLaterChoices({
   const resetAt = Date.parse(parkedLimit?.resets_at ?? "");
   const resetDue = new Date(resetAt + RESET_MARGIN_MS);
   const limitLabel = resetLabels.get(parkedLimit?.kind ?? "");
+  const resetDetail = `${limitLabel ? `${limitLabel} · ` : ""}${formatTime(resetDue)}`;
+
+  function scheduleAfterReset() {
+    if (resetAt > Date.now()) void submit(resetDue.toISOString());
+    else refreshClock();
+  }
+
   return (
     <>
       <button type="button" className={MENU_ITEM} disabled={pending} onClick={() => void submit(null)}>
@@ -198,17 +205,12 @@ function SendLaterChoices({
         <button
           type="button"
           className={`${MENU_ITEM} whitespace-nowrap`}
+          aria-label={`After reset ${resetDetail}`}
           disabled={pending}
-          onClick={() => {
-            if (resetAt > Date.now()) void submit(resetDue.toISOString());
-            else refreshClock();
-          }}
+          onClick={scheduleAfterReset}
         >
           <span>After reset</span>
-          <span className="ml-auto text-xs text-text-dim">
-            {limitLabel ? `${limitLabel} · ` : ""}
-            {formatTime(resetDue)}
-          </span>
+          <span className="ml-auto text-xs text-text-dim">{resetDetail}</span>
         </button>
       )}
       <button type="button" className={MENU_ITEM} disabled={pending} onClick={toggleCustom}>

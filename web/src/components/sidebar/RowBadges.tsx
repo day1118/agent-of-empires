@@ -6,7 +6,7 @@ import { useQueuedCounts } from "../../hooks/useAcpQueueCount";
 import { useAgentDisplayNames } from "../../lib/agentDisplayName";
 import { sessionRecordLinks } from "../../lib/pluginUi";
 import { usePluginUiEntries } from "../../lib/pluginUiContext";
-import { summarizeRateLimits } from "../../lib/rateLimitSummary";
+import { summarizeRateLimits, type SidebarRateLimit } from "../../lib/rateLimitSummary";
 import { computeSessionRowTag, useSessionRowTagMode } from "../../lib/sessionRowTag";
 import { FoldChevron } from "../icons";
 import { PluginRowLine } from "../plugin/PluginSlots";
@@ -17,6 +17,7 @@ import type { RowModel, SubagentGroup } from "./rowModel";
 const CHIP = "inline-flex shrink-0 items-center rounded border px-1 py-0 md:text-meta max-md:text-[12px]";
 const MUTED = "border-surface-700/40 bg-surface-800/40 font-mono font-medium text-text-dim";
 const AMBER = "border-amber-700/40 bg-amber-950/30 font-medium text-amber-300";
+const BLUE_CLOCK = "gap-0.5 border-sky-700/40 bg-sky-950/30 font-medium tabular-nums text-sky-300";
 const SECONDS_PER_DAY = 24 * 60 * 60;
 
 function Chip({
@@ -39,13 +40,7 @@ function Chip({
 
 const Pulse = () => <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400/80" />;
 
-function RateLimitBadge({
-  rateLimited,
-  compact,
-}: {
-  rateLimited: NonNullable<ReturnType<typeof summarizeRateLimits>>;
-  compact: boolean;
-}) {
+function RateLimitBadge({ rateLimited, compact }: { rateLimited: SidebarRateLimit; compact: boolean }) {
   const reset = rateLimited.resetsAt ? new Date(rateLimited.resetsAt) : null;
   const resetLabel =
     reset && !Number.isNaN(reset.getTime())
@@ -98,7 +93,9 @@ function RowClock({ sessions, iconOnly }: { sessions: SessionResponse[]; iconOnl
   }
 
   const [now, setNow] = useState(() => Date.now());
-  const ticking = (Number.isFinite(nextDueAt) && nextDueAt > now) || (Number.isFinite(nextWakeAt) && nextWakeAt > now);
+  const hasMessageTime = Number.isFinite(nextDueAt);
+  const hasWakeTime = Number.isFinite(nextWakeAt);
+  const ticking = (hasMessageTime && nextDueAt > now) || (hasWakeTime && nextWakeAt > now);
   useEffect(() => {
     if (!ticking) return;
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -111,8 +108,8 @@ function RowClock({ sessions, iconOnly }: { sessions: SessionResponse[]; iconOnl
 
   const label = [
     timed && `${timed} scheduled`,
-    Number.isFinite(nextDueAt) && `next message ${formatClockTime(nextDueAt)}${nextDueAt <= now ? " (due)" : ""}`,
-    Number.isFinite(nextWakeAt) &&
+    hasMessageTime && `next message ${formatClockTime(nextDueAt)}${nextDueAt <= now ? " (due)" : ""}`,
+    hasWakeTime &&
       `agent wakeup ${formatClockTime(nextWakeAt)}${nextWakeAt <= now ? " (waking…)" : ""}${wakeReason ? `: ${wakeReason}` : ""}`,
     held && `${held} held`,
     unconfirmed && `${unconfirmed} delivery unconfirmed`,
@@ -120,16 +117,11 @@ function RowClock({ sessions, iconOnly }: { sessions: SessionResponse[]; iconOnl
     .filter(Boolean)
     .join(" · ");
   const remaining = Math.max(0, Math.floor((target - now) / 1000));
-  const duration =
-    remaining >= SECONDS_PER_DAY ? `${Math.floor(remaining / SECONDS_PER_DAY)}d` : formatDurationSecondsShort(remaining);
+  const days = Math.floor(remaining / SECONDS_PER_DAY);
+  const duration = days > 0 ? `${days}d` : formatDurationSecondsShort(remaining);
   const countdown = target <= now ? (nextDueAt <= nextWakeAt ? "due" : "waking…") : `in ${duration}`;
   return (
-    <span
-      role="img"
-      aria-label={label}
-      title={label}
-      className={`${CHIP} ${hasDeadline ? "gap-0.5 border-sky-700/40 bg-sky-950/30 font-medium tabular-nums text-sky-300" : MUTED}`}
-    >
+    <span role="img" aria-label={label} title={label} className={`${CHIP} ${hasDeadline ? BLUE_CLOCK : MUTED}`}>
       <Clock aria-hidden="true" className="h-3 w-3" />
       {hasDeadline && !iconOnly && countdown}
     </span>

@@ -18,6 +18,26 @@ struct ScheduledPromptView {
     automatic_wake_paused: bool,
 }
 
+fn scheduled_prompt_views(
+    mut prompts: Vec<ScheduledPrompt>,
+    automatic_wake_paused: bool,
+) -> Vec<ScheduledPromptView> {
+    prompts.sort_by_key(|prompt| {
+        (
+            !prompt.delivery_started,
+            prompt.due_at.is_none(),
+            prompt.due_at,
+        )
+    });
+    prompts
+        .into_iter()
+        .map(|prompt| ScheduledPromptView {
+            prompt,
+            automatic_wake_paused,
+        })
+        .collect()
+}
+
 async fn scheduled_response(
     state: &AppState,
     id: &str,
@@ -60,16 +80,7 @@ async fn scheduled_response(
     } else {
         false
     };
-    Json(
-        prompts
-            .into_iter()
-            .map(|prompt| ScheduledPromptView {
-                prompt,
-                automatic_wake_paused,
-            })
-            .collect::<Vec<_>>(),
-    )
-    .into_response()
+    Json(scheduled_prompt_views(prompts, automatic_wake_paused)).into_response()
 }
 
 pub(crate) async fn scheduled_prompts_list(
@@ -136,4 +147,39 @@ pub(crate) async fn scheduled_prompts_update(
         ),
     };
     (status, message).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::time::Timestamp;
+
+    #[test]
+    fn lists_unconfirmed_then_soonest_then_held_with_stable_ties() {
+        let row = |id: &str, due_at, delivery_started| ScheduledPrompt {
+            id: id.into(),
+            text: id.into(),
+            due_at,
+            delivery_started,
+            delivery_attempt: None,
+        };
+        let sooner = Timestamp::from_unix_secs(10);
+        let later = Timestamp::from_unix_secs(20);
+        let views = scheduled_prompt_views(
+            vec![
+                row("held-z", None, false),
+                row("later", later, false),
+                row("soon-z", sooner, false),
+                row("unconfirmed", later, true),
+                row("soon-a", sooner, false),
+                row("held-a", None, false),
+            ],
+            false,
+        );
+        let ids: Vec<_> = views.iter().map(|view| view.prompt.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["unconfirmed", "soon-z", "soon-a", "later", "held-z", "held-a"]
+        );
+    }
 }

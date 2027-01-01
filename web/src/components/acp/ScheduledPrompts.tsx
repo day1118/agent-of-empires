@@ -1,10 +1,23 @@
-import { useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
 import { BUTTON_GHOST_SM, BUTTON_PRIMARY_SM, INPUT, MENU, MENU_ITEM } from "../../lib/surfaces";
 
+import { useFocusTrap } from "../../hooks/useFocusTrap";
+import { CancelButton, ConfirmButton, Dialog } from "../Dialog";
+import { useConfirmKeys, useDialogFocus } from "../dialogHooks";
 import { useOutsideDismiss } from "../useOutsideDismiss";
-import { futureDeadline, refreshClock, useNow, type useScheduledPrompts } from "./useScheduledPrompts";
+import { fitTextareaFallback } from "./composerInput";
+import {
+  futureDeadline,
+  matchesCancelTarget,
+  refreshClock,
+  useNow,
+  type ScheduledPrompt,
+  type useScheduledPrompts,
+} from "./useScheduledPrompts";
 import { TRANSCRIPT_COLUMN } from "./transcriptColumn";
+import { useCopy } from "./useCopy";
 
 const presets = [
   { minutes: 15, label: "15 min" },
@@ -218,23 +231,30 @@ export function ScheduledPromptRows({
   readOnly,
   rateLimitParked,
   sendingPaused,
+  editId,
+  editOpen,
+  onEdit,
 }: ReturnType<typeof useScheduledPrompts> & {
   turnActive: boolean;
   readOnly: boolean;
   rateLimitParked: boolean;
   sendingPaused: boolean;
+  editId?: string;
+  editOpen?: boolean;
+  onEdit: (prompt: ScheduledPrompt) => void;
 }) {
-  const [edit, setEdit] = useState<{
-    id: string;
-    text: string;
-    when: string;
-    expectedText: string;
-    expectedDueAt: string | null;
-    invalid?: string;
-    /** A save was refused, so the next one targets the row as now listed. */
-    refused?: boolean;
-  }>();
-  if (!error && prompts.length === 0) return null;
+  const previewPrefix = useId();
+  const [preview, setPreview] = useState<string>();
+  const [cancelTarget, setCancelTarget] = useState<ScheduledPrompt>();
+  const current = cancelTarget && prompts.find(({ id }) => id === cancelTarget.id);
+  const cancelRefusal = !current
+    ? "This message is no longer saved."
+    : readOnly
+      ? "You can no longer cancel messages in this session."
+      : cancelTarget && !matchesCancelTarget(current, cancelTarget)
+        ? "This message changed. Close this dialog and review it before cancelling."
+        : undefined;
+  if (!error && prompts.length === 0 && !cancelTarget) return null;
   return (
     <div className={TRANSCRIPT_COLUMN}>
       {error && (
@@ -245,9 +265,15 @@ export function ScheduledPromptRows({
       {prompts.length > 0 && (
         <ul
           aria-label="Held and scheduled messages"
+          tabIndex={preview ? 0 : undefined}
           className="mb-2 max-h-[min(16rem,30dvh)] overflow-y-auto divide-y divide-surface-700 rounded-lg border border-surface-700 bg-surface-850"
         >
           {prompts.map((prompt) => {
+            const editing = editId === prompt.id;
+            const expanded = !editing && preview === prompt.id;
+            const previewId = `${previewPrefix}-${prompt.id}`;
+            const labelId = `${previewId}-label`;
+            const toggle = () => setPreview(expanded ? undefined : prompt.id);
             const date = prompt.due_at ? new Date(prompt.due_at) : null;
             const wakePaused = "Automatic starts paused. Start the session to send.";
             const status = prompt.delivery_started
@@ -265,13 +291,17 @@ export function ScheduledPromptRows({
                         : "Due · waiting for session";
             return (
               <li key={prompt.id} className="px-3 py-2">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="text-xs font-medium text-brand-400">{status}</span>
-                  <span className="min-w-0 flex-1 truncate text-xs text-text-secondary" title={prompt.text}>
+                <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 md:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
+                  <span className="text-xs font-medium text-brand-400 max-md:max-w-36">{status}</span>
+                  <span
+                    id={labelId}
+                    className={`truncate text-meta text-text-secondary max-md:leading-11 ${editing ? "" : "cursor-pointer hover:text-text-primary"}`}
+                    onClick={editing ? undefined : toggle}
+                  >
                     {prompt.text}
                   </span>
-                  {!readOnly && (
-                    <div className="flex flex-wrap items-center gap-1">
+                  {!readOnly && !editing && (
+                    <div className="flex flex-wrap items-center gap-1 max-md:col-span-3 max-md:row-start-2">
                       <button
                         type="button"
                         className={BUTTON_GHOST_SM}
@@ -302,97 +332,235 @@ export function ScheduledPromptRows({
                         <button
                           type="button"
                           className={BUTTON_GHOST_SM}
-                          disabled={pending}
-                          onClick={() =>
-                            setEdit({
-                              id: prompt.id,
-                              text: prompt.text,
-                              when: localDateTime(prompt.due_at),
-                              expectedText: prompt.text,
-                              expectedDueAt: prompt.due_at,
-                            })
-                          }
+                          disabled={pending || editOpen}
+                          onClick={() => onEdit(prompt)}
                         >
-                          Edit or reschedule
+                          Edit
                         </button>
                       )}
                       <button
                         type="button"
                         className={BUTTON_GHOST_SM}
                         disabled={pending}
-                        onClick={() => void update({ action: "cancel", id: prompt.id })}
+                        onClick={() => setCancelTarget(prompt)}
                       >
                         Cancel
                       </button>
                     </div>
                   )}
+                  {!editing && (
+                    <button
+                      type="button"
+                      className={`${BUTTON_GHOST_SM} col-start-3 row-start-1 min-w-8 px-0! md:col-start-4 max-md:min-w-11`}
+                      aria-labelledby={labelId}
+                      aria-expanded={expanded}
+                      aria-controls={previewId}
+                      onClick={toggle}
+                    >
+                      <ChevronDown className={`size-3.5 ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
-                {edit?.id === prompt.id && !readOnly && !prompt.delivery_started && (
-                  <div className="mt-2 grid gap-2">
-                    <textarea
-                      className={INPUT}
-                      aria-label="Saved message"
-                      disabled={pending}
-                      value={edit.text}
-                      onChange={(event) => setEdit({ ...edit, text: event.target.value })}
-                    />
-                    <input
-                      type="datetime-local"
-                      className={INPUT}
-                      aria-label="Send date and time"
-                      disabled={pending}
-                      value={edit.when}
-                      onChange={(event) => setEdit({ ...edit, when: event.target.value, invalid: undefined })}
-                    />
-                    {edit.invalid && (
-                      <p role="alert" className="text-xs text-status-error">
-                        {edit.invalid}
-                      </p>
-                    )}
-                    <span className="text-xs text-text-dim">Leave the time blank to hold the message.</span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        className={BUTTON_PRIMARY_SM}
-                        disabled={pending || !edit.text.trim()}
-                        onClick={async () => {
-                          const expectedText = edit.refused ? prompt.text : edit.expectedText;
-                          const expectedDueAt = edit.refused ? prompt.due_at : edit.expectedDueAt;
-                          let due_at = expectedDueAt;
-                          if (edit.when !== localDateTime(expectedDueAt)) {
-                            const deadline = edit.when ? futureDeadline(edit.when, Date.now()) : { dueAt: null };
-                            if ("error" in deadline) {
-                              setEdit({ ...edit, invalid: deadline.error });
-                              return;
-                            }
-                            due_at = deadline.dueAt;
-                          }
-                          const result = await update({
-                            action: "edit",
-                            id: prompt.id,
-                            text: edit.text,
-                            due_at,
-                            expected_text: expectedText,
-                            expected_due_at: expectedDueAt,
-                          });
-                          if (result === "saved") setEdit(undefined);
-                          else if (result === "refused")
-                            setEdit((open) => (open?.id === prompt.id ? { ...open, refused: true } : open));
-                        }}
-                      >
-                        Save changes
-                      </button>
-                      <button type="button" className={BUTTON_GHOST_SM} onClick={() => setEdit(undefined)}>
-                        Close
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <p id={previewId} hidden={!expanded} className="mt-2 text-body whitespace-pre-wrap wrap-anywhere">
+                  {expanded && prompt.text}
+                </p>
               </li>
             );
           })}
         </ul>
       )}
+      {cancelTarget && (
+        <CancelScheduledMessage
+          target={cancelTarget}
+          refusal={cancelRefusal}
+          pending={pending}
+          onKeep={() => setCancelTarget(undefined)}
+          onConfirm={() => {
+            if (cancelRefusal || pending) return;
+            setCancelTarget(undefined);
+            void update({ action: "cancel", expected: cancelTarget });
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+export function ScheduledPromptEditor({
+  id,
+  original,
+  current,
+  interruption,
+  pending,
+  update,
+  onClose,
+}: {
+  id?: string;
+  original: ScheduledPrompt;
+  current?: ScheduledPrompt;
+  interruption?: string;
+  pending: boolean;
+  update: ReturnType<typeof useScheduledPrompts>["update"];
+  onClose: () => void;
+}) {
+  const [text, setText] = useState(original.text);
+  const [when, setWhen] = useState(() => localDateTime(original.due_at));
+  const [invalid, setInvalid] = useState("");
+  const [refused, setRefused] = useState(false);
+  const [copied, copy] = useCopy();
+  const focusEditor = useCallback((field: HTMLTextAreaElement | null) => {
+    if (!field) return;
+    fitTextareaFallback(field);
+    field.focus();
+  }, []);
+
+  async function save() {
+    if (!current || interruption) return;
+    const expected = refused ? current : original;
+    const deadline: { dueAt: string | null } | { error: string } =
+      when === localDateTime(expected.due_at)
+        ? { dueAt: expected.due_at }
+        : when
+          ? futureDeadline(when, Date.now())
+          : { dueAt: null };
+    if ("error" in deadline) {
+      setInvalid(deadline.error);
+      return;
+    }
+    const result = await update({
+      action: "edit",
+      id: original.id,
+      text,
+      due_at: deadline.dueAt,
+      expected_text: expected.text,
+      expected_due_at: expected.due_at,
+    });
+    if (result === "saved") onClose();
+    else if (result === "refused") setRefused(true);
+  }
+
+  return (
+    <section id={id} aria-label="Saved message editor" className={`${TRANSCRIPT_COLUMN} mb-2 grid gap-2 max-md:px-3`}>
+      {interruption && (
+        <p role="status" className="text-meta text-status-warning-text">
+          {interruption} Your edits are below so you can copy them.
+        </p>
+      )}
+      <textarea
+        ref={focusEditor}
+        className={`${INPUT} field-sizing-content min-h-20 max-h-[clamp(5rem,22dvh,12rem)] resize-none`}
+        rows={3}
+        aria-label="Saved message"
+        readOnly={Boolean(interruption)}
+        disabled={pending && !interruption}
+        value={text}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.stopPropagation();
+        }}
+        onInput={(event) => fitTextareaFallback(event.currentTarget)}
+        onChange={(event) => setText(event.target.value)}
+      />
+      {interruption ? (
+        <div className="flex items-center gap-2">
+          <button type="button" className={BUTTON_PRIMARY_SM} onClick={() => void copy(text)}>
+            {copied ? "Copied" : "Copy edits"}
+          </button>
+          <button type="button" className={BUTTON_GHOST_SM} onClick={onClose}>
+            Dismiss
+          </button>
+        </div>
+      ) : (
+        <>
+          <input
+            type="datetime-local"
+            className={INPUT}
+            aria-label="Send date and time"
+            disabled={pending}
+            value={when}
+            onChange={(event) => {
+              setWhen(event.target.value);
+              setInvalid("");
+            }}
+          />
+          {invalid && (
+            <p role="alert" className="text-xs text-status-error">
+              {invalid}
+            </p>
+          )}
+          <span className="text-xs text-text-dim">Leave the time blank to hold the message.</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className={BUTTON_PRIMARY_SM}
+              disabled={pending || !text.trim()}
+              onClick={() => void save()}
+            >
+              Save changes
+            </button>
+            <button type="button" className={BUTTON_GHOST_SM} disabled={pending} onClick={onClose}>
+              Discard changes
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+const CANCEL_EXCERPT_LENGTH = 180;
+
+function CancelScheduledMessage({
+  target,
+  refusal,
+  pending,
+  onKeep,
+  onConfirm,
+}: {
+  target: ScheduledPrompt;
+  refusal?: string;
+  pending: boolean;
+  onKeep: () => void;
+  onConfirm: () => void;
+}) {
+  const dialog = useRef<HTMLDivElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  useFocusTrap(() => dialog.current);
+  useDialogFocus(keep);
+  useConfirmKeys(onKeep, onKeep);
+  return createPortal(
+    <Dialog
+      id="cancel-scheduled-message"
+      rootRef={dialog}
+      title="Cancel message?"
+      onDismiss={onKeep}
+      answersEscape
+      noBareShortcuts
+      footer={
+        <>
+          <CancelButton buttonRef={keep} onClick={onKeep} label="Keep message" />
+          <ConfirmButton onClick={onConfirm} disabled={pending || Boolean(refusal)} tone="danger">
+            Cancel message
+          </ConfirmButton>
+        </>
+      }
+    >
+      <p className="text-meta text-text-secondary">
+        {target.due_at ? `Scheduled for ${formatTime(new Date(target.due_at))}` : "Held"}
+      </p>
+      <p className="mt-2 text-body whitespace-pre-wrap wrap-anywhere">
+        {target.text.length > CANCEL_EXCERPT_LENGTH ? `${target.text.slice(0, CANCEL_EXCERPT_LENGTH)}…` : target.text}
+      </p>
+      {target.delivery_started && (
+        <p className="mt-3 text-meta text-text-secondary">
+          Delivery was unconfirmed. Cancelling removes the saved message. It may already have reached the agent.
+        </p>
+      )}
+      {refusal && (
+        <p role="status" className="mt-3 text-meta text-status-warning-text">
+          {refusal}
+        </p>
+      )}
+    </Dialog>,
+    document.body,
   );
 }

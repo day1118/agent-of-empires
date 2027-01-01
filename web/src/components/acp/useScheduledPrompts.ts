@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-interface ScheduledPrompt {
+export interface ScheduledPrompt {
   id: string;
   text: string;
   due_at: string | null;
@@ -23,7 +23,17 @@ type ScheduledPromptAction =
     }
   | { action: "retry_send"; id: string; delivery_attempt?: string }
   | { action: "send_now"; id: string; expected_text: string; expected_due_at: string | null }
-  | { action: "cancel"; id: string };
+  | { action: "cancel"; expected: ScheduledPrompt };
+
+export function matchesCancelTarget(current: ScheduledPrompt | undefined, expected: ScheduledPrompt): boolean {
+  return (
+    current?.id === expected.id &&
+    current.text === expected.text &&
+    current.due_at === expected.due_at &&
+    Boolean(current.delivery_started) === Boolean(expected.delivery_started) &&
+    current.delivery_attempt === expected.delivery_attempt
+  );
+}
 
 export function useScheduledPrompts(sessionId: string, active: boolean) {
   const url = `/api/sessions/${encodeURIComponent(sessionId)}/acp/scheduled-prompts`;
@@ -70,10 +80,25 @@ export function useScheduledPrompts(sessionId: string, active: boolean) {
     setPending(true);
     setError("");
     try {
+      if (action.action === "cancel") {
+        // The cancel endpoint takes only an ID. Read again to catch changes since the last list refresh.
+        const response = await fetch(url, { cache: "no-store" });
+        if (!response.ok) {
+          setError("Could not check the saved message. Try cancelling it again.");
+          return "refused";
+        }
+        const prompts = (await response.json()) as ScheduledPrompt[];
+        const current = prompts.find(({ id }) => id === action.expected.id);
+        setSnapshot({ sessionId, prompts, readAt: Date.now() });
+        if (!matchesCancelTarget(current, action.expected)) {
+          setError(current ? "The message changed. Review it before cancelling." : "The message is no longer saved.");
+          return "refused";
+        }
+      }
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action),
+        body: JSON.stringify(action.action === "cancel" ? { action: "cancel", id: action.expected.id } : action),
       });
       if (!response.ok) {
         setError((await response.text()) || "Could not update the saved message.");

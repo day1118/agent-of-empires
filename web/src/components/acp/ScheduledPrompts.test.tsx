@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 
 import { ScheduledPromptRows, SendLaterMenu } from "./ScheduledPrompts";
+import { useScheduledPrompts } from "./useScheduledPrompts";
 
 const START = new Date("2026-03-01T10:00:00Z").getTime();
 const MINUTE = 60_000;
@@ -92,7 +94,98 @@ describe("SendLaterMenu", () => {
 });
 
 describe("ScheduledPromptRows", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function reviewRows(overrides: Partial<ComponentProps<typeof ScheduledPromptRows>> = {}) {
+    const update = vi.fn(async () => "saved" as const);
+    const rows = (changes: Partial<ComponentProps<typeof ScheduledPromptRows>> = {}) => (
+      <ScheduledPromptRows
+        prompts={[{ id: "p", text: "First line\nSecond line", due_at: null }]}
+        readAt={START}
+        pending={false}
+        error=""
+        update={update}
+        turnActive={false}
+        readOnly={false}
+        rateLimitParked={false}
+        sendingPaused={false}
+        {...overrides}
+        {...changes}
+      />
+    );
+    const view = render(rows());
+    return { update, change: (changes: Parameters<typeof rows>[0]) => view.rerender(rows(changes)) };
+  }
+
+  it("opens and closes the full message in a read-only delivery-unconfirmed row", () => {
+    reviewRows({
+      readOnly: true,
+      prompts: [{ id: "p", text: "First line\nSecond line", due_at: null, delivery_started: true }],
+    });
+    const preview = screen.getByRole("button", { name: /First line/ });
+    const text = document.getElementById(preview.getAttribute("aria-controls")!);
+    expect(text?.hidden).toBe(true);
+    fireEvent.click(preview);
+    expect(preview.getAttribute("aria-expanded")).toBe("true");
+    expect(text?.textContent).toBe("First line\nSecond line");
+    expect(text?.hidden).toBe(false);
+    fireEvent.click(preview);
+    expect(text?.hidden).toBe(true);
+  });
+
+  it("keeps the message on Escape or Keep message, and cancels only on confirmation", async () => {
+    const { update } = reviewRows();
+    const cancel = screen.getByRole("button", { name: "Cancel", exact: true });
+    fireEvent.click(cancel);
+    const keep = screen.getByRole("button", { name: "Keep message" });
+    expect(document.activeElement).toBe(keep);
+    fireEvent.keyDown(keep, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(cancel);
+    fireEvent.click(screen.getByRole("button", { name: "Keep message" }));
+    expect(update).not.toHaveBeenCalled();
+
+    fireEvent.click(cancel);
+    const dialog = within(screen.getByRole("dialog", { name: "Cancel message?" }));
+    expect(dialog.getByText("Held")).toBeTruthy();
+    expect(dialog.getByText(/First line Second line/)).toBeTruthy();
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Cancel message" })));
+    expect(update).toHaveBeenCalledWith({
+      action: "cancel",
+      expected: { id: "p", text: "First line\nSecond line", due_at: null },
+    });
+  });
+
+  it.each([
+    ["edited", [{ id: "p", text: "Edited elsewhere", due_at: null }]],
+    ["started", [{ id: "p", text: "First line\nSecond line", due_at: null, delivery_started: true }]],
+    ["removed", []],
+  ] as const)("requires a fresh confirmation if the row is %s", (_change, prompts) => {
+    const { update, change } = reviewRows();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    change({ prompts: [...prompts] });
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("status").textContent).toMatch(/changed|no longer/);
+    const confirm = dialog.getByRole<HTMLButtonElement>("button", { name: "Cancel message" });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.click(confirm);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("skips the cancel POST if a change is first seen by the confirmation read", async () => {
+    const expected = { id: "p", text: "Original", due_at: null };
+    const changed = { ...expected, due_at: new Date(START + MINUTE).toISOString() };
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json([changed]));
+    const { result } = renderHook(() => useScheduledPrompts("session", false));
+    await act(async () => {
+      expect(await result.current.update({ action: "cancel", expected })).toBe("refused");
+    });
+    expect(fetch.mock.calls).toEqual([["/api/sessions/session/acp/scheduled-prompts", { cache: "no-store" }]]);
+    expect(result.current.prompts).toEqual([changed]);
+  });
 
   function renderRows(deliveryStarted: boolean, rateLimitParked = false, sendingPaused = false, wakePaused = false) {
     const update = vi.fn(async () => "saved" as const);

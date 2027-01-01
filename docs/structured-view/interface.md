@@ -150,6 +150,8 @@ With `--after`, the machine running the command computes the due time. Keep its 
 
 `--at` also accepts a local time such as `14:30` in the CLI's time zone. AoE refuses a local time that passed less than an hour ago. Otherwise, it uses the next occurrence. When clocks move forward, a skipped time moves forward by the same amount, so `02:30` becomes `03:30`. Use `aoe acp scheduled list <session> --json` for the saved rows with UTC timestamps.
 
+Select a saved message's text to read it in full, including in a read-only session. Select it again to collapse it. **Edit or reschedule** opens a text box that grows with the message. To remove a saved message, choose **Cancel**, review the time and excerpt, then choose **Cancel message**. **Keep message** or `Esc` closes the confirmation. If the message changes, review the current row before trying again. For an unconfirmed delivery, cancelling removes the saved entry. The message may already have reached the agent.
+
 ## Stopping a turn
 
 While a turn runs, the composer shows **Stop**, which sends a graceful cancel; the spinner switches to **Stopping...** with a countdown to the escalation deadline. Some tools (a monitor or `until` loop, a long blocking command) do not honor a graceful cancel, and a **Force stop** button then appears beside the spinner. Clicking **Stop** a second time always escalates too, without waiting for the server to confirm the first cancel, so the button is always a working escape.

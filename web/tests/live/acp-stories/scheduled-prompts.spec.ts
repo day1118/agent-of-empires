@@ -13,7 +13,7 @@ import {
   startAcpSession,
 } from "../../helpers/acp";
 
-test("a held message survives restart and Send now waits for the current turn", async ({ page, spawnServe }) => {
+test("a held message survives restart and waits for the active turn", async ({ page, spawnServe }, testInfo) => {
   const { serve, sessionId } = await startAcpSession(spawnServe, {
     title: "held-follow-up",
     fakeAcpScript: script(endTurn(chunk("Working on first turn"), HOLD), endTurn(chunk("Follow-up done"))),
@@ -30,12 +30,24 @@ test("a held message survives restart and Send now waits for the current turn", 
   await page.getByRole("button", { name: /In 15 min/ }).click();
   const scheduled = page.getByRole("listitem").filter({ hasText: "Scheduled example" });
   await expect(scheduled.getByText(/^Scheduled for /)).toBeVisible();
+  const preview = scheduled.getByRole("button", { name: "Scheduled example" });
+  await preview.press("Enter");
+  await expect(preview).toHaveAttribute("aria-expanded", "true");
+  await preview.press("Space");
+  await expect(preview).toHaveAttribute("aria-expanded", "false");
   await scheduled.getByRole("button", { name: "Edit or reschedule" }).click();
   await scheduled.getByRole("textbox", { name: "Saved message" }).fill("Updated scheduled example");
   await scheduled.getByRole("button", { name: "Save changes" }).click();
   const edited = page.getByRole("listitem").filter({ hasText: "Updated scheduled example" });
   await expect(edited).toBeVisible();
   await edited.getByRole("button", { name: "Cancel", exact: true }).click();
+  const confirm = page.getByRole("dialog", { name: "Cancel message?" });
+  await expect(confirm.getByRole("button", { name: "Keep message" })).toBeFocused();
+  await testInfo.attach("Cancel a scheduled message", {
+    body: await page.screenshot({ animations: "disabled" }),
+    contentType: "image/png",
+  });
+  await confirm.getByRole("button", { name: "Cancel message", exact: true }).click();
   await expect(edited).toHaveCount(0);
 
   await page.goto("about:blank");

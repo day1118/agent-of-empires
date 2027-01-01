@@ -29,3 +29,18 @@ jobs:
           path: aoe-linux-x86_64-debug.tar.gz
           if-no-files-found: error
           retention-days: 14
+  quick-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          components: rustfmt
+      - name: Validate coverage matrix
+        run: node web/tests/validate-coverage-matrix.mjs
+      - name: Check formatting
+        if: always()
+        run: cargo fmt --all -- --check

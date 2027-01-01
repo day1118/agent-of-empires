@@ -1285,6 +1285,9 @@ async fn drain_scheduled_prompts(state: &Arc<AppState>) {
             AcpWorkerState::Absent if dormant && control.accepts_dormant_queue_wake() => {}
             _ => continue,
         }
+        if rate_limit::holds_due_schedule(state, &id, now).await {
+            continue;
+        }
         state
             .runtime
             .work

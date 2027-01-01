@@ -1156,6 +1156,45 @@ fn quota_release_phase_allows(state: &AppState, id: &str) -> bool {
         && state.acp_supervisor.can_reuse_or_admit_worker(id)
 }
 
+/// Whether a usage-limit park keeps a due saved message waiting. A worker that had established
+/// its conversation outlives the park, so its idle state alone does not mean it can take a turn.
+pub(super) async fn holds_due_schedule(state: &Arc<AppState>, id: &str, now: Timestamp) -> bool {
+    let park = match query_control(
+        &state.acp_event_store,
+        id,
+        "scheduled prompt quota park",
+        |store, id| store.rate_limit_park(id),
+    )
+    .await
+    {
+        Ok(Known(Some(park))) => park,
+        Ok(Known(None) | Indeterminate) => return false,
+        Err(_) => return true,
+    };
+    let profile = state
+        .instances
+        .read()
+        .await
+        .iter()
+        .find(|row| row.id == id)
+        .map(|row| row.source_profile.clone());
+    let auto_resume = resolve_per_profile(profile.into_iter(), |config| {
+        config.acp.rate_limit_auto_resume
+    })
+    .await
+    .into_values()
+    .next()
+    .unwrap_or_default();
+    // The interrupted message goes first: a new prompt would end the park and drop its replay.
+    if auto_resume && !park.cap_reached {
+        return true;
+    }
+    let Ok(streak) = release_streak(state, id, &park).await else {
+        return true;
+    };
+    now < ParkCalendar::new(&park).scheduled_at(&failover::Reported::default(), streak)
+}
+
 fn on_parked_account(row: &crate::session::Instance, park: &RateLimitPark) -> bool {
     park.account
         .as_ref()
@@ -1245,7 +1284,7 @@ mod tests {
     use crate::acp::event_store::ControlKnowledge::{Indeterminate, Known};
     use crate::acp::Event;
     use crate::server::managed::with_managed;
-    use crate::server::test_support::managed_control_session;
+    use crate::server::test_support::{drain_runtime_work_for_test, managed_control_session};
 
     fn known_park(state: &AppState, id: &str) -> crate::acp::event_store::RateLimitPark {
         match state
@@ -1255,6 +1294,60 @@ mod tests {
         {
             Known(Some(park)) => park,
             value => panic!("expected a known park, got {value:?}"),
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_due_schedule_waits_out_the_limit_on_a_live_worker() {
+        use crate::server::session_service::ScheduledPromptAction;
+
+        for auto_resume in [true, false] {
+            with_managed(move |scope| {
+                Box::pin(async move {
+                    let mut live =
+                        managed_control_session(scope, "scheduled-live-park", "codex", None).await;
+                    let id = live.id().to_owned();
+                    enable_auto_resume(auto_resume);
+                    let interrupted = live.start_prompt("interrupted").await;
+                    live.finish_prompt(&interrupted, Some("rate_limit")).await;
+                    live.state
+                        .session_service
+                        .update_scheduled_prompt(
+                            &id,
+                            ScheduledPromptAction::Create {
+                                id: "later".into(),
+                                text: "saved for later".into(),
+                                due_at: Some(Timestamp::now()),
+                                retry: false,
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    assert!(live.state.acp_supervisor.is_running(&id).await);
+                    assert!(holds_due_schedule(&live.state, &id, Timestamp::now()).await);
+                    let frontier = live.state.acp_event_store.highest_seq(&id).unwrap();
+                    super::super::drain_scheduled_prompts(&live.state).await;
+                    drain_runtime_work_for_test(&live.state).await;
+                    assert!(delivered_prompts(&live.state, &id, frontier).is_empty());
+
+                    live.make_quota_due();
+                    if auto_resume {
+                        assert!(holds_due_schedule(&live.state, &id, Timestamp::now()).await);
+                        reap_rate_limit_resumes(&live.state, &mut HashSet::new(), &HashSet::new())
+                            .await;
+                        settle_delivery(&live.state, &id).await;
+                        let replay = live.next_prompt().await;
+                        assert_eq!(replay["params"]["prompt"][0]["text"], "interrupted");
+                        live.finish_prompt(&replay, None).await;
+                    }
+                    super::super::drain_scheduled_prompts(&live.state).await;
+                    let saved = live.next_prompt().await;
+                    assert_eq!(saved["params"]["prompt"][0]["text"], "saved for later");
+                    live.finish_prompt(&saved, None).await;
+                })
+            })
+            .await;
         }
     }
 

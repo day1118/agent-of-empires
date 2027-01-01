@@ -432,7 +432,10 @@ async fn run(
             command:
                 command @ (cli::acp::AcpCommands::Kill { .. }
                 | cli::acp::AcpCommands::Restart { .. }
-                | cli::acp::AcpCommands::Stop { all: false, .. }),
+                | cli::acp::AcpCommands::Stop { all: false, .. }
+                | cli::acp::AcpCommands::Prompt { after: Some(_), .. }
+                | cli::acp::AcpCommands::Prompt { at: Some(_), .. }
+                | cli::acp::AcpCommands::Scheduled(_)),
         }) => {
             let profile = cli.profile.as_deref().unwrap_or_default();
             return exit_zero(cli::acp::run(profile, command).await);

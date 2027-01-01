@@ -19,6 +19,8 @@ use crate::daemon::{
 };
 use crate::migrations::progress::format_bytes;
 
+mod scheduled;
+
 #[derive(Subcommand)]
 pub enum AcpCommands {
     /// Verify the structured view can start: Node runtime, configured agents,
@@ -168,13 +170,24 @@ pub enum AcpCommands {
         #[arg(long)]
         json: bool,
     },
-    /// Send a prompt to an agent session's agent.
+    /// Send a prompt now or schedule it for later.
     Prompt {
         /// Acp session id.
         session: String,
         /// Prompt text. Pass `-` to read from stdin.
         text: String,
+        /// Schedule after a delay such as 90s, 15m, or 1h30m. This machine
+        /// computes the due time, so remote use requires synchronized clocks.
+        #[arg(long, value_name = "DURATION", conflicts_with = "at")]
+        after: Option<String>,
+        /// Schedule at an exact instant using RFC 3339 with an offset, or at
+        /// a local time such as 14:30 or 'Thu 14:30'.
+        #[arg(long, value_name = "TIME")]
+        at: Option<String>,
     },
+    /// List or cancel saved messages for a structured session.
+    #[command(subcommand)]
+    Scheduled(scheduled::ScheduledCommands),
     /// Set a config option (model, mode, effort, ...) on a running agent
     /// session. The agent's own option id is the config id, e.g.
     /// `reasoning_effort`. A rejection by the agent is reported in the
@@ -323,7 +336,13 @@ pub async fn run(profile: &str, command: AcpCommands) -> Result<()> {
             role,
         } => history(&session, since, json, last, &role).await,
         AcpCommands::Status { session, json } => status(&session, json).await,
-        AcpCommands::Prompt { session, text } => prompt(&session, &text).await,
+        AcpCommands::Prompt {
+            session,
+            text,
+            after,
+            at,
+        } => prompt(&session, &text, after.as_deref(), at.as_deref()).await,
+        AcpCommands::Scheduled(command) => scheduled::run(command).await,
         AcpCommands::SetOption {
             session,
             config_id,
@@ -1616,8 +1635,12 @@ async fn status(session: &str, json: bool) -> Result<()> {
     Ok(())
 }
 
-async fn prompt(session: &str, text: &str) -> Result<()> {
+async fn prompt(session: &str, text: &str, after: Option<&str>, at: Option<&str>) -> Result<()> {
+    let timing = scheduled::Timing::parse(after, at, crate::time::Timestamp::now())?;
     let body = read_text_arg(text)?;
+    if let Some(timing) = timing {
+        return scheduled::schedule(session, &body, timing).await;
+    }
     let endpoint = require_daemon().await?;
     let client = HttpClient::new(endpoint)?;
     client

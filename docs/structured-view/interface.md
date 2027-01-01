@@ -133,7 +133,9 @@ Open the arrow beside **Send** in the web composer to save a text message for la
 
 Saved messages appear above the composer. You can edit the text or change its send time, cancel the message, or use **Send now** to make it due immediately. A due message starts its own turn once the agent is idle. If the Daemon was down, it picks up due messages when it comes back. A stopped session must be started again before it can send. If delivery was interrupted and could not be confirmed, check the transcript before retrying.
 
-Select a saved message's text to read it in full, including in a read-only session. Select it again to collapse it. **Edit or reschedule** opens a text box that grows with the message. To remove a saved message, choose **Cancel**, review the time and excerpt, then choose **Cancel message**. **Keep message** or `Esc` closes the confirmation. If the message changes, review the current row before trying again. For an unconfirmed delivery, cancelling removes the saved entry. The message may already have reached the agent.
+Select a saved message's text or the arrow at the end of its row to expand or collapse it, including in a read-only session. **Edit** replaces the new-message box with an editor for the saved message and its send time. **Save changes** and **Discard changes** return you to your draft and attachments. **Stop** stays available while the agent works. If the saved message disappears or delivery starts, the new-message box returns and you can copy your edits.
+
+To remove a saved message, choose **Cancel**, review the time and excerpt, then choose **Cancel message**. **Keep message** or `Esc` closes the confirmation. If the message changes, review the current row before trying again. For an unconfirmed delivery, cancelling removes the saved entry. The message may already have reached the agent.
 
 ## Stopping a turn
 

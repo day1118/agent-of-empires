@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 
-import { ScheduledPromptRows, SendLaterMenu } from "./ScheduledPrompts";
+import { ScheduledPromptEditor, ScheduledPromptRows, SendLaterMenu } from "./ScheduledPrompts";
 import { useScheduledPrompts } from "./useScheduledPrompts";
 
 const START = new Date("2026-03-01T10:00:00Z").getTime();
@@ -72,6 +72,8 @@ describe("ScheduledPromptRows", () => {
     vi.restoreAllMocks();
   });
 
+  const noEdit = { onEdit: () => {} };
+
   function reviewRows(overrides: Partial<ComponentProps<typeof ScheduledPromptRows>> = {}) {
     const update = vi.fn(async () => "saved" as const);
     const rows = (changes: Partial<ComponentProps<typeof ScheduledPromptRows>> = {}) => (
@@ -85,6 +87,7 @@ describe("ScheduledPromptRows", () => {
         readOnly={false}
         rateLimitParked={false}
         sendingPaused={false}
+        {...noEdit}
         {...overrides}
         {...changes}
       />
@@ -101,7 +104,7 @@ describe("ScheduledPromptRows", () => {
     const preview = screen.getByRole("button", { name: /First line/ });
     const text = document.getElementById(preview.getAttribute("aria-controls")!);
     expect(text?.hidden).toBe(true);
-    fireEvent.click(preview);
+    fireEvent.click(screen.getByText(/First line Second line/));
     expect(preview.getAttribute("aria-expanded")).toBe("true");
     expect(text?.textContent).toBe("First line\nSecond line");
     expect(text?.hidden).toBe(false);
@@ -182,6 +185,7 @@ describe("ScheduledPromptRows", () => {
         readOnly={false}
         rateLimitParked={rateLimitParked}
         sendingPaused={sendingPaused}
+        {...noEdit}
       />,
     );
     return update;
@@ -194,21 +198,17 @@ describe("ScheduledPromptRows", () => {
 
   it("saves an edit against the row seen when editing began, and after a refusal against the row now listed", async () => {
     const update = vi.fn(async () => "refused" as const);
+    const original = { id: "p", text: "original", due_at: null };
     const rows = (text: string, due_at: string | null) => (
-      <ScheduledPromptRows
-        prompts={[{ id: "p", text, due_at }]}
+      <ScheduledPromptEditor
+        original={original}
+        current={{ id: "p", text, due_at }}
         update={update}
-        readAt={START}
         pending={false}
-        error=""
-        turnActive={false}
-        readOnly={false}
-        rateLimitParked={false}
-        sendingPaused={false}
+        onClose={() => {}}
       />
     );
     const view = render(rows("original", null));
-    fireEvent.click(screen.getByRole("button", { name: "Edit or reschedule" }));
     fireEvent.change(screen.getByLabelText("Saved message"), { target: { value: "my edit" } });
     const elsewhere = new Date(START + MINUTE).toISOString();
     view.rerender(rows("edited elsewhere", elsewhere));
@@ -257,8 +257,11 @@ describe("ScheduledPromptRows", () => {
     vi.useFakeTimers();
     vi.setSystemTime(START);
     try {
-      const update = renderRows(false);
-      fireEvent.click(screen.getByRole("button", { name: "Edit or reschedule" }));
+      const update = vi.fn(async () => "saved" as const);
+      const prompt = { id: "p", text: "check", due_at: null };
+      render(
+        <ScheduledPromptEditor original={prompt} current={prompt} pending={false} update={update} onClose={() => {}} />,
+      );
       fireEvent.change(screen.getByLabelText("Send date and time"), {
         target: { value: localInput(START - 5 * MINUTE) },
       });

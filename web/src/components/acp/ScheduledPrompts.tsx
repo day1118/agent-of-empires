@@ -17,6 +17,7 @@ import {
   type useScheduledPrompts,
 } from "./useScheduledPrompts";
 import { TRANSCRIPT_COLUMN } from "./transcriptColumn";
+import { useCopy } from "./useCopy";
 
 const presets = [
   { minutes: 15, label: "15 min" },
@@ -230,28 +231,21 @@ export function ScheduledPromptRows({
   readOnly,
   rateLimitParked,
   sendingPaused,
+  editId,
+  editOpen,
+  onEdit,
 }: ReturnType<typeof useScheduledPrompts> & {
   turnActive: boolean;
   readOnly: boolean;
   rateLimitParked: boolean;
   sendingPaused: boolean;
+  editId?: string;
+  editOpen?: boolean;
+  onEdit: (prompt: ScheduledPrompt) => void;
 }) {
   const previewPrefix = useId();
   const [preview, setPreview] = useState<string>();
   const [cancelTarget, setCancelTarget] = useState<ScheduledPrompt>();
-  const [edit, setEdit] = useState<{
-    id: string;
-    text: string;
-    when: string;
-    expectedText: string;
-    expectedDueAt: string | null;
-    invalid?: string;
-    /** A save was refused, so the next one targets the row as now listed. */
-    refused?: boolean;
-  }>();
-  const fitSavedMessage = useCallback((field: HTMLTextAreaElement | null) => {
-    if (field) fitTextareaFallback(field);
-  }, []);
   const current = cancelTarget && prompts.find(({ id }) => id === cancelTarget.id);
   const cancelRefusal = !current
     ? "This message is no longer saved."
@@ -275,8 +269,11 @@ export function ScheduledPromptRows({
           className="mb-2 max-h-[min(16rem,30dvh)] overflow-y-auto divide-y divide-surface-700 rounded-lg border border-surface-700 bg-surface-850"
         >
           {prompts.map((prompt) => {
-            const expanded = preview === prompt.id;
+            const editing = editId === prompt.id;
+            const expanded = !editing && preview === prompt.id;
             const previewId = `${previewPrefix}-${prompt.id}`;
+            const labelId = `${previewId}-label`;
+            const toggle = () => setPreview(expanded ? undefined : prompt.id);
             const date = prompt.due_at ? new Date(prompt.due_at) : null;
             const wakePaused = "Automatic starts paused. Start the session to send.";
             const status = prompt.delivery_started
@@ -294,20 +291,17 @@ export function ScheduledPromptRows({
                         : "Due · waiting for session";
             return (
               <li key={prompt.id} className="px-3 py-2">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="text-xs font-medium text-brand-400">{status}</span>
-                  <button
-                    type="button"
-                    className={`${BUTTON_GHOST_SM} min-w-24 flex-1 justify-start! text-left`}
-                    aria-expanded={expanded}
-                    aria-controls={previewId}
-                    onClick={() => setPreview(expanded ? undefined : prompt.id)}
+                <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 md:grid-cols-[auto_minmax(0,1fr)_auto_auto]">
+                  <span className="text-xs font-medium text-brand-400 max-md:max-w-36">{status}</span>
+                  <span
+                    id={labelId}
+                    className={`truncate text-meta text-text-secondary max-md:leading-11 ${editing ? "" : "cursor-pointer hover:text-text-primary"}`}
+                    onClick={editing ? undefined : toggle}
                   >
-                    <ChevronDown className={`size-3.5 shrink-0 ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
-                    <span className="truncate">{prompt.text}</span>
-                  </button>
-                  {!readOnly && (
-                    <div className="flex flex-wrap items-center gap-1">
+                    {prompt.text}
+                  </span>
+                  {!readOnly && !editing && (
+                    <div className="flex flex-wrap items-center gap-1 max-md:col-span-3 max-md:row-start-2">
                       <button
                         type="button"
                         className={BUTTON_GHOST_SM}
@@ -338,18 +332,10 @@ export function ScheduledPromptRows({
                         <button
                           type="button"
                           className={BUTTON_GHOST_SM}
-                          disabled={pending}
-                          onClick={() =>
-                            setEdit({
-                              id: prompt.id,
-                              text: prompt.text,
-                              when: localDateTime(prompt.due_at),
-                              expectedText: prompt.text,
-                              expectedDueAt: prompt.due_at,
-                            })
-                          }
+                          disabled={pending || editOpen}
+                          onClick={() => onEdit(prompt)}
                         >
-                          Edit or reschedule
+                          Edit
                         </button>
                       )}
                       <button
@@ -362,74 +348,22 @@ export function ScheduledPromptRows({
                       </button>
                     </div>
                   )}
+                  {!editing && (
+                    <button
+                      type="button"
+                      className={`${BUTTON_GHOST_SM} col-start-3 row-start-1 min-w-8 px-0! md:col-start-4 max-md:min-w-11`}
+                      aria-labelledby={labelId}
+                      aria-expanded={expanded}
+                      aria-controls={previewId}
+                      onClick={toggle}
+                    >
+                      <ChevronDown className={`size-3.5 ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
                 <p id={previewId} hidden={!expanded} className="mt-2 text-body whitespace-pre-wrap wrap-anywhere">
                   {expanded && prompt.text}
                 </p>
-                {edit?.id === prompt.id && !readOnly && !prompt.delivery_started && (
-                  <div className="mt-2 grid gap-2">
-                    <textarea
-                      ref={fitSavedMessage}
-                      className={`${INPUT} field-sizing-content min-h-20 max-h-[clamp(5rem,22dvh,12rem)] resize-none`}
-                      rows={3}
-                      aria-label="Saved message"
-                      disabled={pending}
-                      value={edit.text}
-                      onInput={(event) => fitTextareaFallback(event.currentTarget)}
-                      onChange={(event) => setEdit({ ...edit, text: event.target.value })}
-                    />
-                    <input
-                      type="datetime-local"
-                      className={INPUT}
-                      aria-label="Send date and time"
-                      disabled={pending}
-                      value={edit.when}
-                      onChange={(event) => setEdit({ ...edit, when: event.target.value, invalid: undefined })}
-                    />
-                    {edit.invalid && (
-                      <p role="alert" className="text-xs text-status-error">
-                        {edit.invalid}
-                      </p>
-                    )}
-                    <span className="text-xs text-text-dim">Leave the time blank to hold the message.</span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        className={BUTTON_PRIMARY_SM}
-                        disabled={pending || !edit.text.trim()}
-                        onClick={async () => {
-                          const expectedText = edit.refused ? prompt.text : edit.expectedText;
-                          const expectedDueAt = edit.refused ? prompt.due_at : edit.expectedDueAt;
-                          let due_at = expectedDueAt;
-                          if (edit.when !== localDateTime(expectedDueAt)) {
-                            const deadline = edit.when ? futureDeadline(edit.when, Date.now()) : { dueAt: null };
-                            if ("error" in deadline) {
-                              setEdit({ ...edit, invalid: deadline.error });
-                              return;
-                            }
-                            due_at = deadline.dueAt;
-                          }
-                          const result = await update({
-                            action: "edit",
-                            id: prompt.id,
-                            text: edit.text,
-                            due_at,
-                            expected_text: expectedText,
-                            expected_due_at: expectedDueAt,
-                          });
-                          if (result === "saved") setEdit(undefined);
-                          else if (result === "refused")
-                            setEdit((open) => (open?.id === prompt.id ? { ...open, refused: true } : open));
-                        }}
-                      >
-                        Save changes
-                      </button>
-                      <button type="button" className={BUTTON_GHOST_SM} onClick={() => setEdit(undefined)}>
-                        Close
-                      </button>
-                    </div>
-                  </div>
-                )}
               </li>
             );
           })}
@@ -449,6 +383,127 @@ export function ScheduledPromptRows({
         />
       )}
     </div>
+  );
+}
+
+export function ScheduledPromptEditor({
+  id,
+  original,
+  current,
+  interruption,
+  pending,
+  update,
+  onClose,
+}: {
+  id?: string;
+  original: ScheduledPrompt;
+  current?: ScheduledPrompt;
+  interruption?: string;
+  pending: boolean;
+  update: ReturnType<typeof useScheduledPrompts>["update"];
+  onClose: () => void;
+}) {
+  const [text, setText] = useState(original.text);
+  const [when, setWhen] = useState(() => localDateTime(original.due_at));
+  const [invalid, setInvalid] = useState("");
+  const [refused, setRefused] = useState(false);
+  const [copied, copy] = useCopy();
+  const focusEditor = useCallback((field: HTMLTextAreaElement | null) => {
+    if (!field) return;
+    fitTextareaFallback(field);
+    field.focus();
+  }, []);
+
+  async function save() {
+    if (!current || interruption) return;
+    const expected = refused ? current : original;
+    const deadline: { dueAt: string | null } | { error: string } =
+      when === localDateTime(expected.due_at)
+        ? { dueAt: expected.due_at }
+        : when
+          ? futureDeadline(when, Date.now())
+          : { dueAt: null };
+    if ("error" in deadline) {
+      setInvalid(deadline.error);
+      return;
+    }
+    const result = await update({
+      action: "edit",
+      id: original.id,
+      text,
+      due_at: deadline.dueAt,
+      expected_text: expected.text,
+      expected_due_at: expected.due_at,
+    });
+    if (result === "saved") onClose();
+    else if (result === "refused") setRefused(true);
+  }
+
+  return (
+    <section id={id} aria-label="Saved message editor" className={`${TRANSCRIPT_COLUMN} mb-2 grid gap-2 max-md:px-3`}>
+      {interruption && (
+        <p role="status" className="text-meta text-status-warning-text">
+          {interruption} Your edits are below so you can copy them.
+        </p>
+      )}
+      <textarea
+        ref={focusEditor}
+        className={`${INPUT} field-sizing-content min-h-20 max-h-[clamp(5rem,22dvh,12rem)] resize-none`}
+        rows={3}
+        aria-label="Saved message"
+        readOnly={Boolean(interruption)}
+        disabled={pending && !interruption}
+        value={text}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.stopPropagation();
+        }}
+        onInput={(event) => fitTextareaFallback(event.currentTarget)}
+        onChange={(event) => setText(event.target.value)}
+      />
+      {interruption ? (
+        <div className="flex items-center gap-2">
+          <button type="button" className={BUTTON_PRIMARY_SM} onClick={() => void copy(text)}>
+            {copied ? "Copied" : "Copy edits"}
+          </button>
+          <button type="button" className={BUTTON_GHOST_SM} onClick={onClose}>
+            Dismiss
+          </button>
+        </div>
+      ) : (
+        <>
+          <input
+            type="datetime-local"
+            className={INPUT}
+            aria-label="Send date and time"
+            disabled={pending}
+            value={when}
+            onChange={(event) => {
+              setWhen(event.target.value);
+              setInvalid("");
+            }}
+          />
+          {invalid && (
+            <p role="alert" className="text-xs text-status-error">
+              {invalid}
+            </p>
+          )}
+          <span className="text-xs text-text-dim">Leave the time blank to hold the message.</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className={BUTTON_PRIMARY_SM}
+              disabled={pending || !text.trim()}
+              onClick={() => void save()}
+            >
+              Save changes
+            </button>
+            <button type="button" className={BUTTON_GHOST_SM} disabled={pending} onClick={onClose}>
+              Discard changes
+            </button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 

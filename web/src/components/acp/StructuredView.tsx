@@ -47,8 +47,9 @@ import { AttentionChime } from "./AttentionChime";
 import { BackgroundAgentsContext } from "./backgroundAgentsContext";
 import { CompactionReminderBanner } from "./CompactionReminderBanner";
 import { Composer } from "./Composer";
-import { ScheduledPromptRows } from "./ScheduledPrompts";
-import { useScheduledPrompts } from "./useScheduledPrompts";
+import { StopButton } from "./ComposerControls";
+import { ScheduledPromptEditor, ScheduledPromptRows } from "./ScheduledPrompts";
+import { useScheduledPrompts, type ScheduledPrompt } from "./useScheduledPrompts";
 import { ContextPrimerBanner } from "./ContextPrimerBanner";
 import { PlanStrip } from "./PlanStrip";
 import { ModeSwitchFailedNotice, QueuedPromptsStrip, RejectedPromptsStrip, SessionNoticesStrip } from "./PromptStrips";
@@ -736,6 +737,7 @@ function ComposerDock({
 }) {
   const { sessionId, acpWorkerState, acpAgent, acpProvider } = view;
   const { state, status } = ctx;
+  const [scheduledEdit, setScheduledEdit] = useState<{ original: ScheduledPrompt; interruption?: string }>();
   const connecting =
     acpWorkerState === "running" && status !== "open" && !state.workerStopped && !state.workerRestarting;
   const agentName = useAgentDisplayNames();
@@ -758,15 +760,36 @@ function ComposerDock({
   const { reason } = session;
   const blockedReason = reason?.blocking ? reason.text : null;
   const canSubmit = !blockedReason && status === "open" && canSubmitPromptIntent(state);
+  const connected = status === "open" && nativeInputAvailable(state);
+  const canCancelHostIntent =
+    status === "open" &&
+    state.nativeSnapshotSeq != null &&
+    state.connectionUnavailable === null &&
+    state.hostPromptIntent != null;
+  const currentEdit = scheduledEdit && scheduled.prompts.find(({ id }) => id === scheduledEdit.original.id);
+  if (scheduledEdit && !scheduledEdit.interruption) {
+    const interruption = !currentEdit
+      ? "This message is no longer saved. It may have been sent or cancelled."
+      : currentEdit.delivery_started
+        ? "Delivery started while you were editing this message."
+        : blockedReason
+          ? "This message can no longer be edited."
+          : undefined;
+    if (interruption) setScheduledEdit({ ...scheduledEdit, interruption });
+  }
+  const editingScheduled = Boolean(scheduledEdit && !scheduledEdit.interruption);
+  const composerId = `conversation-composer-${sessionId}`;
+  const editorId = `${composerId}-scheduled-editor`;
   // The composer's Send is off for an unconfirmed Clear, so the other ways to send are off too.
   const clearPaused = ctx.queueClearState !== null && ctx.queueClearState !== "pending";
   // Keep planning hands the reply to the composer, opening it first when a phone has it folded away. It expands
   // rather than toggles: a late reply runs this from an older render, after the user may have opened it already.
   const focusComposer = () => {
     if (collapsible) onExpand();
-    requestAnimationFrame(() =>
-      document.getElementById(`conversation-composer-${sessionId}`)?.querySelector("textarea")?.focus(),
-    );
+    requestAnimationFrame(() => {
+      const editor = document.getElementById(editorId)?.querySelector<HTMLTextAreaElement>("textarea:not([readonly])");
+      (editor ?? document.getElementById(composerId)?.querySelector("textarea"))?.focus();
+    });
   };
   return (
     <>
@@ -828,6 +851,12 @@ function ComposerDock({
           readOnly={!!blockedReason}
           rateLimitParked={state.rateLimitParked === true}
           sendingPaused={clearPaused}
+          editId={editingScheduled ? scheduledEdit?.original.id : undefined}
+          editOpen={Boolean(scheduledEdit)}
+          onEdit={(original) => {
+            onExpand();
+            setScheduledEdit({ original });
+          }}
         />
 
         <RejectedPromptsStrip
@@ -870,26 +899,51 @@ function ComposerDock({
           ctx={ctx}
           canDecide={canDecide}
           onKeepPlanning={focusComposer}
-          onEmptied={() =>
-            document.querySelector<HTMLElement>(`[aria-controls="conversation-composer-${sessionId}"]`)?.focus()
-          }
+          onEmptied={() => {
+            if (editingScheduled) focusComposer();
+            else document.querySelector<HTMLElement>(`[aria-controls="${composerId}"]`)?.focus();
+          }}
         />
       )}
 
-      {collapsible && (
+      {collapsible && !editingScheduled && (
         <ChromeCollapseHandle
           collapsed={collapsed}
           onToggle={onToggleCollapsed}
           collapseLabel="Collapse message composer"
           expandLabel="Expand message composer"
-          controlsId={`conversation-composer-${sessionId}`}
+          controlsId={composerId}
           testId="composer-collapse-toggle"
         />
       )}
 
-      <CollapsibleRegion id={`conversation-composer-${sessionId}`} collapsed={collapsible && collapsed}>
+      {scheduledEdit && (
+        <ScheduledPromptEditor
+          key={scheduledEdit.original.id}
+          id={editorId}
+          original={scheduledEdit.original}
+          current={currentEdit}
+          interruption={scheduledEdit.interruption}
+          pending={scheduled.pending}
+          update={scheduled.update}
+          onClose={() => {
+            setScheduledEdit(undefined);
+            focusComposer();
+          }}
+        />
+      )}
+      {editingScheduled && (state.turnActive || canCancelHostIntent) && (
+        <div className={`${TRANSCRIPT_COLUMN} mb-2 flex justify-end max-md:px-3`}>
+          <StopButton
+            disabled={!connected && !ctx.canForceEndTurn && !canCancelHostIntent}
+            onCancel={ctx.stopTurn}
+            title={canCancelHostIntent && !state.turnActive ? "Stop the pending message" : undefined}
+          />
+        </div>
+      )}
+      <CollapsibleRegion id={composerId} collapsed={editingScheduled || (collapsible && collapsed)}>
         <Composer
-          active={view.active !== false}
+          active={view.active !== false && !editingScheduled}
           sessionId={sessionId}
           currentAgent={state.agent ?? acpAgent}
           currentProvider={acpProvider}
@@ -915,13 +969,8 @@ function ComposerDock({
             unansweredPromptId: unansweredPromptId(state),
           }}
           availableCommands={state.availableCommands}
-          connected={status === "open" && nativeInputAvailable(state)}
-          canCancelHostIntent={
-            status === "open" &&
-            state.nativeSnapshotSeq != null &&
-            state.connectionUnavailable === null &&
-            state.hostPromptIntent != null
-          }
+          connected={connected}
+          canCancelHostIntent={canCancelHostIntent}
           canForceEndTurn={ctx.canForceEndTurn}
           stopTurn={ctx.stopTurn}
           canSubmit={canSubmit}

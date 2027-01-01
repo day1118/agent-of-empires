@@ -29,6 +29,7 @@ import type {
   PromptAttachmentInput,
   PromptCapabilities,
   QueuedPrompt,
+  QuotaReset,
   RateLimitInfo,
 } from "../../lib/acpTypes";
 import { isImeComposing } from "../../lib/ime";
@@ -158,6 +159,7 @@ interface Props {
   dictationOff?: boolean;
   scheduled?: ReturnType<typeof useScheduledPrompts>;
   parkedLimit?: RateLimitInfo | null;
+  quotaResets?: QuotaReset[];
 }
 
 const STOP_AND_SAVE = "Stop and save";
@@ -911,6 +913,7 @@ export function Composer(props: Props) {
                     attachments={props.pendingAttachments.length > 0}
                     save={saveForLater}
                     parkedLimit={props.parkedLimit}
+                    quotaResets={props.quotaResets}
                     retry={scheduleAttempt ? { dueAt: scheduleAttempt.dueAt } : undefined}
                   />
                 )}

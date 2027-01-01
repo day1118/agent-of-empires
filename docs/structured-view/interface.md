@@ -144,7 +144,7 @@ aoe acp scheduled cancel <session> <id>
 
 With `--after`, the machine running the command computes the due time. Keep its clock synchronized with the Daemon's when connecting remotely. Use `--at` with an RFC 3339 timestamp and an offset to name an exact instant.
 
-`--at` also accepts a local time such as `14:30` in the CLI's time zone. AoE refuses a local time that passed less than an hour ago. Otherwise, it uses the next occurrence, skipping clock times that do not occur when clocks move forward. Use `aoe acp scheduled list <session> --json` for the saved rows with UTC timestamps.
+`--at` also accepts a local time such as `14:30` in the CLI's time zone. AoE refuses a local time that passed less than an hour ago. Otherwise, it uses the next occurrence. When clocks move forward, a skipped time moves forward by the same amount, so `02:30` becomes `03:30`. Use `aoe acp scheduled list <session> --json` for the saved rows with UTC timestamps.
 
 ## Stopping a turn
 

@@ -2,7 +2,7 @@ use anyhow::{bail, ensure, Context, Result};
 use clap::Subcommand;
 use jiff::{
     civil::{Time, Weekday},
-    tz::{AmbiguousOffset, TimeZone},
+    tz::TimeZone,
     Span,
 };
 use serde_json::json;
@@ -234,17 +234,19 @@ fn parse_clock(text: &str, now: Timestamp, zone: &TimeZone) -> Result<Timestamp>
     date = date.checked_sub(period)?;
     loop {
         let at = zone.to_ambiguous_timestamp(date.at(clock.hour(), clock.minute(), 0, 0));
-        if !matches!(at.offset(), AmbiguousOffset::Gap { .. }) {
-            let later = Timestamp::from_unix_secs(at.later()?.as_second())
-                .context("Time is out of range.")?;
-            if later > now {
-                let earlier = Timestamp::from_unix_secs(at.earlier()?.as_second())
-                    .context("Time is out of range.")?;
-                return Ok(if earlier > now { earlier } else { later });
-            }
-            ensure!(now - later >= JUST_PASSED,
-                "That local time has just passed. Choose a future time or specify the date and offset.");
+        // A skipped time resolves forward by the gap; a repeated one tries both occurrences.
+        let first = Timestamp::from_unix_secs(at.compatible()?.as_second())
+            .context("Time is out of range.")?;
+        if first > now {
+            return Ok(first);
         }
+        let last = Timestamp::from_unix_secs(at.later()?.as_second())
+            .context("Time is out of range.")?;
+        if last > now {
+            return Ok(last);
+        }
+        ensure!(now - last >= JUST_PASSED,
+            "That local time has just passed. Choose a future time or specify the date and offset.");
         date = date.checked_add(period)?;
     }
 }
@@ -297,7 +299,13 @@ mod tests {
                 "Thu 15:00",
                 "2027-01-07T04:00:00Z",
             ),
-            ("2026-10-04T01:00:00+10:00", "02:30", "2026-10-04T15:30:00Z"),
+            ("2026-10-04T01:00:00+10:00", "02:30", "2026-10-03T16:30:00Z"),
+            (
+                "2026-10-03T12:00:00+10:00",
+                "Sun 02:30",
+                "2026-10-03T16:30:00Z",
+            ),
+            ("2026-04-05T01:00:00+11:00", "02:30", "2026-04-04T15:30:00Z"),
             ("2026-04-05T02:45:00+11:00", "02:30", "2026-04-04T16:30:00Z"),
         ];
         for (now, at, expected) in cases {

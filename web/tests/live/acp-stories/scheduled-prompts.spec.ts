@@ -76,7 +76,10 @@ for (const device of ["desktop", "phone"] as const) {
     test("preserves the draft and recovers an interrupted edit", async ({ page, spawnServe }, info) => {
       const { serve, sessionId } = await startAcpSession(spawnServe, {
         title: "Review saved messages",
-        fakeAcpScript: script(endTurn(chunk("Working on this now"), HOLD)),
+        fakeAcpScript: {
+          ...script(endTurn(chunk("Working on this now"), HOLD)),
+          promptCapabilities: { embeddedContext: true },
+        },
       });
       const capture = async (name: string) => {
         await info.attach(`${device} - ${name}`, {
@@ -111,11 +114,12 @@ for (const device of ["desktop", "phone"] as const) {
       await toggle.click();
 
       await box.fill("Unsent draft");
-      await page.locator('input[type="file"]').setInputFiles({
+      const attachment = {
         name: "draft.txt",
         mimeType: "text/plain",
         buffer: Buffer.from("Unsent attachment"),
-      });
+      };
+      await page.locator('input[type="file"]').setInputFiles(attachment);
       await expect(page.getByText("draft.txt", { exact: true })).toBeVisible();
       await row.getByRole("button", { name: "Edit", exact: true }).click();
       const editor = page.getByRole("textbox", { name: "Saved message" });

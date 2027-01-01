@@ -1,9 +1,9 @@
 import { useCallback, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown } from "lucide-react";
-import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { BUTTON_GHOST_SM, BUTTON_PRIMARY_SM, INPUT, MENU, MENU_ITEM } from "../../lib/surfaces";
 
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { CancelButton, ConfirmButton, Dialog } from "../Dialog";
 import { useConfirmKeys, useDialogFocus } from "../dialogHooks";
 import { useOutsideDismiss } from "../useOutsideDismiss";

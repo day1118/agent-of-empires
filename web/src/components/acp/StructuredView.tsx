@@ -944,6 +944,7 @@ function ComposerDock({
       <CollapsibleRegion id={composerId} collapsed={editingScheduled || (collapsible && collapsed)}>
         <Composer
           active={view.active !== false && !editingScheduled}
+          hideStop={editingScheduled}
           sessionId={sessionId}
           currentAgent={state.agent ?? acpAgent}
           currentProvider={acpProvider}

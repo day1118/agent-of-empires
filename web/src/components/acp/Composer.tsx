@@ -150,6 +150,8 @@ interface Props {
   editQueuedPrompt: (id: string, text: string) => Promise<boolean>;
   /** The composer is folded away. */
   dictationOff?: boolean;
+  /** The saved-message editor shows Stop while the composer is folded away. */
+  hideStop?: boolean;
   scheduled?: ReturnType<typeof useScheduledPrompts>;
 }
 
@@ -855,7 +857,7 @@ export function Composer(props: Props) {
                 {!dictation.busy && !phoneLayout && (
                   <PluginComposerActions sessionId={sessionId} getSnapshot={() => pluginSnapshot(client, taRef)} />
                 )}
-                {(turnActive || props.canCancelHostIntent) && (
+                {!props.hideStop && (turnActive || props.canCancelHostIntent) && (
                   <StopButton
                     disabled={!connected && !props.canForceEndTurn && !props.canCancelHostIntent}
                     onCancel={props.stopTurn}

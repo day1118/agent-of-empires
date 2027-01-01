@@ -2246,6 +2246,9 @@ Each row has an `id`, `text` and `due_at` (an RFC 3339 timestamp or `null` for a
 message held indefinitely). A row with `delivery_started: true` has an unconfirmed
 delivery and requires a manual decision before retrying. Its `delivery_attempt`
 identifies the specific handoff being reviewed.
+Rows with unconfirmed delivery come first. Within each group, scheduled rows
+are ordered by send time, earliest first, followed by held rows. Ties keep the
+order in which the messages were saved.
 
 `POST` to the same path changes the list and returns the updated rows. Send
 `{"action":"create","id":"…","text":"…","due_at":null}` with a client-minted

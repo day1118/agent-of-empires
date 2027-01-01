@@ -28,19 +28,27 @@ test("a held message survives restart and waits for the active turn", async ({ p
   await box.fill("Scheduled example");
   await page.getByRole("button", { name: "Send options" }).click();
   await page.getByRole("button", { name: /In 15 min/ }).click();
-  const scheduled = page.getByRole("listitem").filter({ hasText: "Scheduled example" });
+  const rows = page.getByRole("list", { name: "Held and scheduled messages" }).getByRole("listitem");
+  const scheduled = rows.filter({ hasText: "Scheduled example" });
   await expect(scheduled.getByText(/^Scheduled for /)).toBeVisible();
+  await expect(rows.first()).toContainText("Scheduled example");
   const preview = scheduled.getByRole("button", { name: "Scheduled example" });
   await preview.press("Enter");
   await expect(preview).toHaveAttribute("aria-expanded", "true");
   await preview.press("Space");
   await expect(preview).toHaveAttribute("aria-expanded", "false");
+  const held = rows.getByRole("button", { name: "Held follow-up", exact: true });
+  await held.click();
   await box.fill("Unsent draft");
   await scheduled.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByRole("textbox", { name: "Saved message" }).fill("Updated scheduled example");
+  await page.getByLabel("Send date and time").fill("");
+  await expect(rows.first()).toContainText("Scheduled example");
   await page.getByRole("button", { name: "Save changes" }).click();
   await expect(box).toHaveValue("Unsent draft");
   await expect(box).toBeFocused();
+  await expect(rows.first()).toContainText("Held follow-up");
+  await expect(held).toHaveAttribute("aria-expanded", "true");
   const edited = page.getByRole("listitem").filter({ hasText: "Updated scheduled example" });
   await expect(edited).toBeVisible();
   await edited.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -94,7 +102,10 @@ for (const device of ["desktop", "phone"] as const) {
         "Summarize anything that needs a follow-up.",
         "Leave the draft ready for a final review.",
       ].join("\n\n");
-      for (const message of [{ id, text }, { id: randomUUID(), text: "Check the documentation links" }]) {
+      for (const message of [
+        { id, text },
+        { id: randomUUID(), text: "Check the documentation links" },
+      ]) {
         const saved = await postAcp(serve.baseUrl, sessionId, "/scheduled-prompts", {
           action: "create",
           due_at: null,
@@ -144,6 +155,7 @@ for (const device of ["desktop", "phone"] as const) {
       await expect(page.getByText("Working on this now")).toBeVisible();
       await row.getByRole("button", { name: "Edit", exact: true }).click();
       const stop = page.getByRole("button", { name: "Stop", exact: true });
+      await expect(stop).toHaveCount(1);
       await expect(stop).toBeEnabled();
       await capture("editing while working");
       await stop.click();

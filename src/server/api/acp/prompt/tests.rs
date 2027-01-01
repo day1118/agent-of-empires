@@ -5060,6 +5060,7 @@ async fn an_accepted_id_survives_pruning_and_reopening_the_session_store() {
 async fn a_cli_prompt_to_a_slow_daemon_is_delivered_once() {
     use crate::daemon::Patience;
     use crate::server::test_support as support;
+    use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
     let _app_dir = crate::session::test_support::isolate_app_dir();
     let id = "sess-slow-daemon";
@@ -5091,6 +5092,7 @@ async fn a_cli_prompt_to_a_slow_daemon_is_delivered_once() {
     let router =
         support::build_router_for_test(state.clone()).layer(axum::middleware::from_fn(slow));
     let home = tempfile::TempDir::new_in(std::fs::canonicalize("/tmp").unwrap()).unwrap();
+    std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let socket = home.path().join("daemon.sock");
     let server = support::serve_owner_router_for_test(&socket, router).await;
     let endpoint =

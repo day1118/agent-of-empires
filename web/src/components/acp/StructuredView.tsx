@@ -1,9 +1,10 @@
 // Structured view conversation surface. assistant-ui renders the thread shell;
 // state lives in AcpRuntime and is only fed to assistant-ui, never owned by it.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ThreadPrimitive } from "@assistant-ui/react";
-import { ChevronDown } from "lucide-react";
+import { ArrowLeft, ChevronDown, Keyboard } from "lucide-react";
 
 import { useIsCoarsePointer } from "../../hooks/useIsCoarsePointer";
 import { useIsWideViewport } from "../../hooks/useIsWideViewport";
@@ -19,7 +20,7 @@ import { queuedReason } from "./queuedReason";
 import { conversationFontSizeRem } from "../../lib/conversationFontSize";
 import type { FileRef, FileRefSession } from "../../lib/fileRef";
 import { openTranscript } from "../../lib/sendFailure";
-import { ChromeCollapseHandle, CollapsibleRegion } from "../CollapsibleChrome";
+import { CollapsibleRegion } from "../CollapsibleChrome";
 import { AcpFileRefContext } from "./AcpFileRefContext";
 import { AcpRuntime, type AcpContext } from "./AcpRuntime";
 import type { AccessRequest, McpAccessChoice, PoolExhausted, PluginPrompt } from "../../lib/types";
@@ -320,7 +321,11 @@ function AcpChrome({
         workerStopping: acpWorkerState === "stopping",
       }) === "generic",
   });
-  const [composerCollapsed, setComposerCollapsed] = useState(false);
+  const [composeOpen, setComposeOpen] = useState(false);
+  if (composeOpen && (view.active === false || view.selected === false)) setComposeOpen(false);
+  const writing = composerCollapsible && composeOpen && !readOnly && !feedOnly;
+  const composerCollapsed = composerCollapsible && !writing;
+  const readingTop = useRef<number | null>(null);
   const {
     viewportRef,
     belowViewportRef,
@@ -341,6 +346,17 @@ function AcpChrome({
   });
   const focusAfterLeaving = () =>
     focusAfterCard(document.getElementById(`conversation-composer-${sessionId}`), viewportRef.current, isCoarse);
+  const composerId = `conversation-composer-${sessionId}`;
+  const openComposer = () => {
+    if (!writing) readingTop.current = atBottom ? null : (viewportRef.current?.scrollTop ?? null);
+    flushSync(() => setComposeOpen(true));
+    document.getElementById(composerId)?.querySelector("textarea")?.focus({ preventScroll: true });
+  };
+  const closeComposer = () => {
+    flushSync(() => setComposeOpen(false));
+    if (viewportRef.current && readingTop.current !== null) viewportRef.current.scrollTop = readingTop.current;
+    document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(composerId)}"]`)?.focus({ preventScroll: true });
+  };
 
   return (
     <StructuredViewRoot active={view.active}>
@@ -398,8 +414,8 @@ function AcpChrome({
         )}
       </div>
 
-      <ThreadPrimitive.Root className="flex flex-1 flex-col min-h-0">
-        <div className="relative flex min-h-0 flex-1 flex-col">
+      <ThreadPrimitive.Root className="relative flex flex-1 flex-col min-h-0">
+        <div inert={writing} className={`relative flex min-h-0 flex-1 flex-col ${writing ? "invisible" : ""}`}>
           <ThreadPrimitive.Viewport
             autoScroll={false}
             ref={viewportRef}
@@ -589,7 +605,10 @@ function AcpChrome({
         </div>
 
         {/* Always mounted: the scroll observers need it even for a read-only session. */}
-        <div ref={belowViewportRef}>
+        <div
+          ref={belowViewportRef}
+          className={writing ? "absolute inset-0 z-20 flex flex-col overflow-y-auto bg-surface-900" : undefined}
+        >
           {!readOnly && !feedOnly && (
             <ComposerDock
               view={view}
@@ -598,8 +617,8 @@ function AcpChrome({
               setPrimerPrefill={setPrimerPrefill}
               collapsible={composerCollapsible}
               collapsed={composerCollapsed}
-              onToggleCollapsed={() => setComposerCollapsed((v) => !v)}
-              onExpand={() => setComposerCollapsed(false)}
+              onToggleCollapsed={writing ? closeComposer : openComposer}
+              onExpand={openComposer}
               startingAgent={startingAgent}
               agent={agentName(state.agent ?? acpAgent)}
               session={session}
@@ -679,9 +698,7 @@ function ComposerDock({
   // rather than toggles: a late reply runs this from an older render, after the user may have opened it already.
   const focusComposer = () => {
     if (collapsible) onExpand();
-    requestAnimationFrame(() =>
-      document.getElementById(`conversation-composer-${sessionId}`)?.querySelector("textarea")?.focus(),
-    );
+    else document.getElementById(`conversation-composer-${sessionId}`)?.querySelector("textarea")?.focus();
   };
   return (
     <>
@@ -814,19 +831,31 @@ function ComposerDock({
       )}
 
       {collapsible && (
-        <ChromeCollapseHandle
-          collapsed={collapsed}
-          onToggle={onToggleCollapsed}
-          collapseLabel="Collapse message composer"
-          expandLabel="Expand message composer"
-          controlsId={`conversation-composer-${sessionId}`}
-          testId="composer-collapse-toggle"
-        />
+        <div
+          className={`flex shrink-0 border-surface-700/60 px-3 py-2 ${collapsed ? "justify-end border-t" : "order-first border-b"}`}
+        >
+          <button
+            type="button"
+            onClick={onToggleCollapsed}
+            aria-expanded={!collapsed}
+            aria-controls={`conversation-composer-${sessionId}`}
+            data-testid="composer-collapse-toggle"
+            className="flex min-h-11 items-center gap-2 rounded-lg border border-surface-700 px-3 text-sm text-text-primary hover:border-brand-600"
+          >
+            {collapsed ? <Keyboard size={18} aria-hidden /> : <ArrowLeft size={18} aria-hidden />}
+            {collapsed ? "Write a message" : "Conversation"}
+          </button>
+        </div>
       )}
 
-      <CollapsibleRegion id={`conversation-composer-${sessionId}`} collapsed={collapsible && collapsed}>
+      <CollapsibleRegion
+        id={`conversation-composer-${sessionId}`}
+        collapsed={collapsible && collapsed}
+        fill={collapsible && !collapsed}
+      >
         <Composer
           active={view.active !== false}
+          fullPage={collapsible && !collapsed}
           sessionId={sessionId}
           currentAgent={state.agent ?? acpAgent}
           currentProvider={acpProvider}

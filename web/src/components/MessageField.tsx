@@ -10,13 +10,15 @@ export function MessageField({
   dictation,
   size,
   children,
+  fill = false,
 }: {
   dictation: Dictation;
   size: string;
   children: ReactNode;
+  fill?: boolean;
 }) {
   return (
-    <div className="relative flex flex-col">
+    <div className={`relative flex flex-col ${fill ? "flex-1 min-h-16" : ""}`}>
       {children}
       <DictationText dictation={dictation} className={`${MESSAGE_TEXT} ${size}`} />
     </div>

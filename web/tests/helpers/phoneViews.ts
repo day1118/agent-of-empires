@@ -1,5 +1,9 @@
 import { expect, type Page } from "@playwright/test";
 
+export async function openPhoneCompose(page: Page) {
+  await page.getByRole("button", { name: "Write a message", exact: true }).click();
+}
+
 /** Pick one of the open Session's views from the phone header's ⋯, by its menu label. */
 export async function pickPhoneView(page: Page, label: "Agent" | "Terminal" | "Diff" | "Files" | "More panes…") {
   // The header's ⋯; the session drawer carries the app's own.

@@ -403,7 +403,9 @@ describe("UserMessage plugin origin", () => {
 });
 
 describe("AssistantMessage thinking", () => {
-  it("renders summarized thinking collapsed ahead of the reply", () => {
+  it("renders summarized thinking collapsed ahead of the reply on desktop", () => {
+    const desktop = window.matchMedia("(min-width: 768px)");
+    vi.spyOn(window, "matchMedia").mockReturnValueOnce({ ...desktop, matches: true });
     const rows: ActivityRow[] = [
       { id: "thought-1", kind: "thinking", text: "Weighing PINEAPPLE-7", at: "2026-10-06T00:00:00Z" },
       { id: "msg-2", kind: "message", text: "Done.", at: "2026-10-06T00:00:00Z" },

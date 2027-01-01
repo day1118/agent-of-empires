@@ -42,17 +42,8 @@ export async function openMobileSidebar(page: Page) {
   const menu = page.getByTestId("topbar-menu");
   const row = page.getByTestId("sidebar-session-row").first();
   const drawer = page.locator('[role="navigation"][aria-label="Sessions sidebar"]');
-  // Read once its slide settles: a closing drawer stays `visible` until its transition ends.
-  const open = () =>
-    drawer
-      .evaluate(async (el) => {
-        await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined)));
-        return getComputedStyle(el).visibility === "visible";
-      })
-      .catch(() => false);
-  await expect.poll(async () => (await menu.isVisible()) || (await open()), { timeout: 10_000 }).toBe(true);
-  // Already open: ☰ sits under the drawer's scrim, and a second tap would close it.
-  if (!(await open())) await menu.click();
+  await expect.poll(async () => (await menu.isVisible()) || (await drawer.isVisible()), { timeout: 10_000 }).toBe(true);
+  if (!(await drawer.isVisible())) await menu.click();
   await expect(row).toBeVisible({ timeout: 10_000 });
   // The drawer sits under the page card, which slides aside: wait until a tap on the row reaches the row.
   await expect

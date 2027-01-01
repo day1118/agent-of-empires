@@ -4,6 +4,7 @@
 
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, waitForResponseBody, publishedRequests, observeFor } from "./helpers/mockedTest";
+import { openPhoneCompose } from "./helpers/phoneViews";
 import {
   agentMessageChunk,
   configOptionsUpdated,
@@ -90,12 +91,12 @@ test("Enter sends a multi-line message that keeps its line breaks and renders th
   const composer = composerBox(page);
   await composer.fill("hello agent\nline b\nline c");
   await composer.press("Enter");
+  await expect(composer).toHaveValue("", { timeout: 5_000 });
+  await page.getByRole("button", { name: "Conversation", exact: true }).click();
 
   await expect(page.getByText("Hello from fake ACP agent.")).toBeVisible({
     timeout: 10_000,
   });
-  // The clear can land after the streamed chunk renders.
-  await expect(composer).toHaveValue("", { timeout: 5_000 });
 
   expect(mock.promptBodies.map((b) => b.text)).toEqual(["hello agent\nline b\nline c"]);
   // #1472: single newlines survive in the sent user bubble.
@@ -144,6 +145,7 @@ test("mobile composer footer keeps the Send action reachable when config control
   });
   await openStructuredSession(page, mock);
 
+  await openPhoneCompose(page);
   // The model chip rendering confirms the left cluster carries the
   // config controls that create the width pressure this story guards.
   await expect(page.getByTestId("config-option-model")).toBeVisible({

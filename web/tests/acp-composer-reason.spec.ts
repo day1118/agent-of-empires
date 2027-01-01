@@ -4,6 +4,7 @@
 import { devices, type Page } from "@playwright/test";
 
 import { test, expect } from "./helpers/mockedTest";
+import { openPhoneCompose } from "./helpers/phoneViews";
 import { mockAcpSession, openStructuredSession, stopped } from "./helpers/acpMock";
 
 test.use({ ...devices["iPhone 13"] });
@@ -21,6 +22,7 @@ test("a stopped Session says Send starts it, and Send does", async ({ page }) =>
     sessionFields: { acp_agent: "claude" },
   });
   await openStructuredSession(page, mock);
+  await openPhoneCompose(page);
   const line = page.getByTestId("composer-reason");
   await expect(line).toHaveText(STOPPED);
 
@@ -50,6 +52,7 @@ test("a read-only Daemon blocks Send and says why, where a send would otherwise 
     sessionFields: { acp_agent: "claude" },
   });
   await openStructuredSession(page, mock);
+  await openPhoneCompose(page);
   const field = composer(page).locator("textarea");
   const why = "This Daemon is read-only, so messages can't be sent.";
   await expect(field).toBeDisabled();
@@ -71,6 +74,7 @@ test("a container that is gone blocks Send and shows no delayed-send line, thoug
     initialEvents: [{ AgentStartupError: { message: "gone", cause: { kind: "container_missing" } } }],
   });
   await openStructuredSession(page, mock);
+  await openPhoneCompose(page);
   const field = composer(page).locator("textarea");
   await expect(field).toBeDisabled();
   const blocked = (await field.getAttribute("placeholder"))!;
@@ -87,6 +91,7 @@ test("a rate-limit park shows no line, though its Worker is gone: Send tries aga
     initialEvents: [{ Stopped: { reason: "rate_limited" } }],
   });
   await openStructuredSession(page, mock);
+  await openPhoneCompose(page);
   // Named as a plain send: a parked Session isn't read as stopped.
   await expect(composer(page).getByRole("button", { name: "Send message" })).toBeVisible();
   await expect(page.getByTestId("composer-reason")).toHaveCount(0);
@@ -98,6 +103,7 @@ test("a rate-limit park shows no line, though its Worker is gone: Send tries aga
 test("a running Worker never assigned an Agent session names Send by the wait", async ({ page }) => {
   const mock = await mockAcpSession(page, { title: "new", unassigned: true, sessionFields: { acp_agent: "claude" } });
   await openStructuredSession(page, mock);
+  await openPhoneCompose(page);
   const waiting = "Sends when Claude Code is ready.";
   await expect(page.getByTestId("composer-reason")).toHaveText(waiting);
   await expect(composer(page).getByRole("button", { name: waiting })).toBeVisible();
@@ -122,6 +128,7 @@ test("with the Daemon unreachable, Send says a failed message is marked, and the
   await expect(page.getByTestId("composer-reason")).toHaveText(DAEMON_DOWN, { timeout: 15_000 });
   await expect(card).toBeVisible();
   await expect(card).not.toContainText("Send a message");
+  await openPhoneCompose(page);
 
   await composer(page).locator("textarea").fill("pick up where we left off");
   const send = composer(page).getByRole("button", { name: DAEMON_DOWN });

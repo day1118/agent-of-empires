@@ -120,10 +120,12 @@ content. It is denser and quieter than the marketing site.
 - Fixed palette colors are allowed only when hue carries meaning, such as
   status, severity, syntax, user content, third-party visualizations, and the
   brand mark.
-- Mobile prioritizes monitoring and conversation controls, after Muse and
-  Claude's iOS app: the landing page is home, and the session list is a darker
-  drawer under the page, which slides aside as one rounded, dimmed
-  card, header and all, following the finger. Controls float
+- On phones the session list and conversation each take the full viewport.
+  The session list keeps Repository and Groups and can put sessions needing
+  attention first within the selected grouping. Structured sessions open in
+  reading mode, where routine tool output folds under Activity. Write a message
+  opens Compose. Conversation returns to the transcript and keeps the draft.
+  Controls float
   (`float-control`: a solid surface, hairline edge and soft shadow), but a
   Session's header is a solid bar in the card's flow: the Session starts below
   it and nothing scrolls beneath it. Menus are frosted (`glass-menu`); a Session's views switch from

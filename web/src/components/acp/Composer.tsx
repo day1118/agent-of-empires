@@ -91,6 +91,7 @@ import type { AcpContext } from "./AcpRuntime";
 interface Props {
   /** False for a hidden or covered retained view: it takes no focus requests. */
   active?: boolean;
+  fullPage?: boolean;
   sessionId: string;
   /** Helps the Speech server spell the Session's name. */
   sessionTitle?: string;
@@ -163,6 +164,7 @@ export function Composer(props: Props) {
   const isMobile = useIsMobileInput();
   const isWideViewport = useIsWideViewport();
   const phoneLayout = isMobile && !isWideViewport;
+  const { fullPage } = props;
   const { keyboardOpen } = useMobileKeyboard();
   // Regular iOS Safari already lifts the composer by keyboardHeight; only the PWA needs this.
   const iosPwa = useMemo(() => isIOS() && isStandalone(), []);
@@ -517,10 +519,10 @@ export function Composer(props: Props) {
 
   const wrapperLayout = composerWrapperLayout({ keyboardOpen, accessoryBarPx: iosPwa ? IOS_ACCESSORY_BAR_PX : 0 });
   return (
-    <div className={wrapperLayout.className} style={wrapperLayout.style}>
+    <div className={`${wrapperLayout.className} ${fullPage ? "flex h-full flex-col" : ""}`} style={wrapperLayout.style}>
       <div
         data-session-composer
-        className={TRANSCRIPT_COLUMN}
+        className={`${TRANSCRIPT_COLUMN} ${fullPage ? "flex min-h-0 flex-1 flex-col" : ""}`}
         onDragOver={(e) => {
           if (Array.from(e.dataTransfer?.types ?? []).includes("Files")) e.preventDefault();
         }}
@@ -540,7 +542,7 @@ export function Composer(props: Props) {
               e.preventDefault();
               submitComposer();
             }}
-            className={MESSAGE_FRAME}
+            className={`${MESSAGE_FRAME} ${fullPage ? "min-h-0 flex-1" : ""}`}
           >
             {recall.recallInfo && (
               <div className="flex items-center justify-between gap-2 rounded-t-lg border-b border-surface-700 bg-surface-800 px-3 py-1.5 text-xs md:text-meta text-text-secondary">
@@ -573,7 +575,7 @@ export function Composer(props: Props) {
             </ComposerPrimitive.Unstable_TriggerPopover>
 
             {/* asChild: the default TextareaAutosize writes inline heights that override field-sizing. */}
-            <MessageField dictation={dictation} size="text-sm">
+            <MessageField dictation={dictation} size="text-sm" fill={fullPage}>
               <ComposerPrimitive.Input
                 asChild
                 ref={taRef}
@@ -595,7 +597,9 @@ export function Composer(props: Props) {
                         : "Queue a follow-up… (sent when current turn ends)"
                       : "Send a message…  Type @ for files, / for commands")
                 }
-                onInput={(e) => fitTextareaFallback(e.currentTarget)}
+                onInput={(e) => {
+                  if (!fullPage) fitTextareaFallback(e.currentTarget);
+                }}
                 onFocus={() => {
                   // Belt and braces for UAs that lag the keyboard's layout-viewport update.
                   if (!isMobile) return;
@@ -639,7 +643,7 @@ export function Composer(props: Props) {
                   addFiles(files);
                 }}
                 autoFocus={!isMobile}
-                className={messageFieldClass(dictation.busy, "text-sm", "max-h-[200px]")}
+                className={messageFieldClass(dictation.busy, "text-sm", fullPage ? "flex-1" : "max-h-[200px]")}
               >
                 <textarea />
               </ComposerPrimitive.Input>

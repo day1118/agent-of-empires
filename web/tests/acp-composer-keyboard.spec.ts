@@ -1,4 +1,5 @@
 import { test, expect } from "./helpers/mockedTest";
+import { openPhoneCompose } from "./helpers/phoneViews";
 import { mockStructuredSessionApis, openStructuredViewFor } from "./helpers/structuredSessionMocks";
 import { devices, type Page } from "@playwright/test";
 
@@ -60,6 +61,7 @@ test.describe("Structured-view composer keyboard reservation (#2011)", () => {
   }) => {
     await setup(page);
     await openStructuredSession(page);
+    await openPhoneCompose(page);
     // No keyboard: the root carries no bottom reservation.
     expect(await rootPaddingBottom(page)).toBe(0);
 

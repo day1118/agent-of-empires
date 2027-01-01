@@ -85,13 +85,13 @@ test.describe("Mobile session view tabs (#1452)", () => {
     await expect(page.getByRole("menuitemradio", { name: "Agent" })).toBeHidden();
     await swipe(page, viewport.width / 2 - 80, viewport.width / 2 + 80, y);
     await expect(drawer).toBeInViewport();
-    await expect(page.getByTestId("sidebar-drawer-scrim")).toBeVisible();
+    await expect(page.getByTestId("topbar-menu")).toBeHidden();
     await swipe(page, viewport.width / 2 + 80, viewport.width / 2 - 80, y);
     await expect(drawer).toBeHidden();
-    // A tap on the pushed Session's edge closes it too.
+    // Back returns to the session.
     await page.getByTestId("topbar-menu").click();
     await expect(drawer).toBeInViewport();
-    await page.getByTestId("sidebar-drawer-scrim").click();
+    await page.getByRole("button", { name: "Back to session" }).click();
     await expect(drawer).toBeHidden();
   });
 

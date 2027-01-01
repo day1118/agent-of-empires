@@ -67,11 +67,12 @@ export function SidebarToolbar({
                 type="button"
                 onClick={onHome}
                 data-testid="sidebar-home"
-                className="h-10 pl-3 pr-4 -ml-1 flex items-center gap-2 rounded-full float-control text-[15px] font-semibold text-text-primary cursor-pointer active:scale-95 transition-transform"
+                className="h-10 px-3 -ml-1 flex items-center gap-2 rounded-full float-control text-[15px] font-semibold text-text-primary cursor-pointer active:scale-95 transition-transform"
+                aria-label="Home"
               >
                 <House className="size-[18px]" strokeWidth={1.75} aria-hidden />
-                Home
               </button>
+              <span className="self-center ml-2 text-[19px] font-semibold">Sessions</span>
             </span>
           )}
           <SidebarViewMenu

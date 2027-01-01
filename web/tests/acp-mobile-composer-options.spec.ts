@@ -9,6 +9,7 @@ import {
   waitForComposerConnected,
 } from "./helpers/acpMock";
 import { test, expect } from "./helpers/mockedTest";
+import { openPhoneCompose } from "./helpers/phoneViews";
 import { iPhone13 } from "./helpers/viewports";
 import { CODEX_PROFILE } from "../src/lib/__tests__/agentProfileFixtures";
 
@@ -95,6 +96,7 @@ async function openPhoneComposer(
     r.fulfill({ json: { profile: "default", agent_key: "claude", model: null, pinned: false } }),
   );
   await openStructuredSession(page, mock);
+  await waitForComposerConnected(page);
   await expect(page.getByTestId("composer-options-chip")).toBeVisible({ timeout: 10_000 });
   return mock;
 }
@@ -143,6 +145,10 @@ test("the phone footer keeps mode and options in compact chips on one row", asyn
   expect(modeBox.y + modeBox.height).toBeGreaterThan(sendBox.y);
   expect(sendBox.y + sendBox.height).toBeGreaterThan(modeBox.y);
   expect(await footer.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: "Add to your message" }).tap();
+  const attach = page.getByRole("dialog", { name: "Add to your message" }).getByRole("button", { name: /^Attach/ });
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), attach.tap()]);
+  expect(chooser.isMultiple()).toBe(true);
 });
 
 test("the Mode sheet lists the channel's modes, switches mode and returns focus to the chip", async ({ page }) => {
@@ -270,6 +276,7 @@ test("an unanswered message opens the steps at the footer, and the Options sheet
     ],
   });
   await openStructuredSession(page, mock);
+  await openPhoneCompose(page);
   const steps = page.getByRole("dialog", { name: /isn't signed in/ });
   await expect(steps).toBeVisible();
   const box = (await steps.boundingBox())!;
@@ -309,6 +316,7 @@ test("the sign-in panel stays inside the viewport over a one-row Options sheet",
     ],
   });
   await openStructuredSession(page, mock);
+  await openPhoneCompose(page);
   await page.getByTestId("composer-options-chip").tap();
   const sheet = page.getByRole("dialog", { name: "Run options" });
   await expect(sheet.getByTestId("mobile-option-row-model")).toBeVisible();

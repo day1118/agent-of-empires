@@ -227,8 +227,11 @@ export async function openStructuredView(
   prompt?: string,
 ): Promise<Locator> {
   await openSession(page, serve, sessionId);
-  await waitForStructuredView(page);
   const box = composer(page);
+  const write = page.getByRole("button", { name: "Write a message", exact: true });
+  await expect(box.or(write)).toBeVisible({ timeout: 15_000 });
+  if (await write.isVisible()) await write.click();
+  await waitForStructuredView(page);
   if (prompt !== undefined) {
     await box.fill(prompt);
     await box.press("Enter");

@@ -170,8 +170,8 @@ export function WorkspaceSidebar(props: Props) {
   const dragClickGuard = useRef<DragClickGuard>(newDragClickGuard());
   useSuppressClickAfterDrag(dragClickGuard);
 
-  const [filterOpen, setFilterOpen] = useState(() => window.innerWidth < 768);
-  const [prioritizeAttention, setPrioritizeAttention] = useState(true);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [prioritizeAttention, setPrioritizeAttention] = useState(false);
   const attentionFirst = !!props.drawer && prioritizeAttention;
   const [filterQuery, setFilterQuery] = useState("");
   const [newGroupOpen, setNewGroupOpen] = useState(false);
@@ -463,6 +463,21 @@ export function WorkspaceSidebar(props: Props) {
             onNew={() => props.onNew()}
             onSearch={props.onOpenPalette}
           />
+          {props.drawer && (
+            <div className="px-3 pb-2 md:hidden">
+              <button
+                type="button"
+                aria-pressed={prioritizeAttention}
+                onClick={() => setPrioritizeAttention((value) => !value)}
+                className={`min-h-11 rounded-full border px-3 text-sm ${
+                  prioritizeAttention ? "border-brand-600 text-brand-400" : "border-surface-700 text-text-secondary"
+                }`}
+              >
+                Needs you first <span className="ml-1 tabular-nums">{needsYouCount}</span>
+              </button>
+            </div>
+          )}
+
           {/* The canvas gradient, fixed to the viewport, so the pinned row matches what it scrolls over. */}
           <div
             ref={padScrollerForPinnedRow}
@@ -501,21 +516,6 @@ export function WorkspaceSidebar(props: Props) {
                 </>
               }
             />
-
-            {props.drawer && (
-              <div className="px-3 pb-2 md:hidden">
-                <button
-                  type="button"
-                  aria-pressed={prioritizeAttention}
-                  onClick={() => setPrioritizeAttention((value) => !value)}
-                  className={`min-h-11 rounded-full border px-3 text-sm ${
-                    prioritizeAttention ? "border-brand-600 text-brand-400" : "border-surface-700 text-text-secondary"
-                  }`}
-                >
-                  Needs you first <span className="ml-1 tabular-nums">{needsYouCount}</span>
-                </button>
-              </div>
-            )}
 
             {filterOpen && !compact && (
               <div className="px-3 pb-2 flex flex-col gap-1.5">

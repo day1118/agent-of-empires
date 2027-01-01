@@ -49,6 +49,7 @@ test("a tool card lays out input and output with one header row per block", asyn
     ],
   });
   await openStructuredSession(page, mock);
+  await page.getByText("Activity", { exact: true }).click();
   await page
     .getByRole("button")
     .filter({ hasText: /start.job/i })
@@ -166,6 +167,7 @@ test("a list of objects under one key shows each entry as a card inside that key
   // Tall enough that the floating title bar does not cover the card in the element shots.
   await page.setViewportSize({ width: 390, height: 1800 });
   await openStructuredSession(page, mock);
+  await page.getByText("Activity", { exact: true }).click();
   await page
     .getByRole("button")
     .filter({ hasText: /start.job/i })
@@ -237,6 +239,7 @@ test("long keys and deep nesting keep every value on screen on a phone", async (
     ],
   });
   await openStructuredSession(page, mock);
+  await page.getByText("Activity", { exact: true }).click();
   await page.getByRole("button").filter({ hasText: /stat/i }).first().tap();
 
   const output = page.getByTestId("tool-output");

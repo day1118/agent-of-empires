@@ -1,6 +1,7 @@
 // The order of microphone and sound, and a sound that never starts, exist only in a browser.
 
 import { test, expect } from "./helpers/mockedTest";
+import { openPhoneCompose } from "./helpers/phoneViews";
 import { mockAcpSession, openStructuredSession } from "./helpers/acpMock";
 import { iPhone13 } from "./helpers/viewports";
 
@@ -67,7 +68,7 @@ for (const kinds of [
       return r.fulfill({ json: { connection, local_server: null, cloud_providers: [] } });
     });
     await openStructuredSession(page, await mockAcpSession(page));
-    await page.getByRole("textbox", { name: "Message" }).tap();
+    await openPhoneCompose(page);
     const seen = () =>
       page.evaluate(() => {
         const { steps, tracks, sounds } = (

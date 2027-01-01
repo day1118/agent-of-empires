@@ -9,6 +9,7 @@ import {
   waitForComposerConnected,
 } from "./helpers/acpMock";
 import { test, expect } from "./helpers/mockedTest";
+import { openPhoneCompose } from "./helpers/phoneViews";
 import { iPhone13 } from "./helpers/viewports";
 import { CODEX_PROFILE } from "../src/lib/__tests__/agentProfileFixtures";
 
@@ -275,6 +276,7 @@ test("an unanswered message opens the steps at the footer, and the Options sheet
     ],
   });
   await openStructuredSession(page, mock);
+  await openPhoneCompose(page);
   const steps = page.getByRole("dialog", { name: /isn't signed in/ });
   await expect(steps).toBeVisible();
   const box = (await steps.boundingBox())!;
@@ -314,6 +316,7 @@ test("the sign-in panel stays inside the viewport over a one-row Options sheet",
     ],
   });
   await openStructuredSession(page, mock);
+  await openPhoneCompose(page);
   await page.getByTestId("composer-options-chip").tap();
   const sheet = page.getByRole("dialog", { name: "Run options" });
   await expect(sheet.getByTestId("mobile-option-row-model")).toBeVisible();

@@ -29,6 +29,7 @@ async function openToolCard(page: Page, about?: Record<string, unknown>) {
     ],
   });
   await openStructuredSession(page, mock);
+  await page.getByText("Activity", { exact: true }).click();
 
   await page.getByRole("button").filter({ hasText: "Echo" }).first().tap();
 }

@@ -103,17 +103,17 @@ test("phone attention ordering preserves Repository and Groups navigation", asyn
     ),
   });
   await page.goto("/");
+  await page.getByTestId("topbar-menu").click();
   const headers = page.locator(HEADER);
   const priority = page.getByRole("button", { name: "Needs you first" });
   const repository = page.getByTestId("sidebar-group-header").first();
   await expect(repository).toContainText("project");
-  await expect(headers.nth(1)).toHaveAttribute("data-group-id", /refactor$/);
-  await priority.click();
-  await expect(priority).toHaveAttribute("aria-pressed", "false");
   await expect(headers.nth(1)).toHaveAttribute("data-group-id", /feature$/);
+  await priority.click();
+  await expect(priority).toHaveAttribute("aria-pressed", "true");
+  await expect(headers.nth(1)).toHaveAttribute("data-group-id", /refactor$/);
   await pickGrouping(page, page.locator(VIEW_TOGGLE), "group");
   await expect(headers).toHaveCount(2);
-  await priority.click();
   await expect(headers.first()).toHaveAttribute("data-group-id", "refactor");
   await expect(page.locator(ROW)).toHaveCount(3);
 });

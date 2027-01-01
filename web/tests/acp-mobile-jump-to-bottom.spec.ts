@@ -1,12 +1,6 @@
 import { test, expect } from "./helpers/mockedTest";
 import { devices, type Locator } from "@playwright/test";
-import {
-  agentMessageChunk,
-  mockAcpSession,
-  openStructuredSession,
-  stopped,
-  waitForComposerConnected,
-} from "./helpers/acpMock";
+import { agentMessageChunk, mockAcpSession, openStructuredSession, stopped } from "./helpers/acpMock";
 import { waitForInitialPin } from "./helpers/pin";
 
 // Only a real wheel or touch gesture drops stick-to-bottom, so dispatch one before scrolling.
@@ -28,7 +22,6 @@ test.describe("mobile jump-to-bottom", () => {
       initialEvents: [agentMessageChunk(longText), stopped()],
     });
     await openStructuredSession(page, mock);
-    await waitForComposerConnected(page);
 
     const viewport = page.getByTestId("acp-viewport");
     const button = page.getByTestId("acp-jump-to-bottom");
@@ -43,7 +36,6 @@ test.describe("mobile jump-to-bottom", () => {
 
     // Reopening (reload) preserves the scrolled-up position.
     await page.reload();
-    await waitForComposerConnected(page);
     await expect(button).toBeVisible();
     await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(readingTop);
 
@@ -63,7 +55,6 @@ test.describe("mobile jump-to-bottom", () => {
       ],
     });
     await openStructuredSession(page, mock);
-    await waitForComposerConnected(page);
 
     const viewport = page.getByTestId("acp-viewport");
     const isPinned = () => viewport.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 16);

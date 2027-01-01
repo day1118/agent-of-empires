@@ -31,6 +31,7 @@ export function currentControlSnapshot(
       available_modes: state.availableModes,
       current_mode_id: state.currentModeId,
       auth_status: state.authStatus,
+      quota_resets: state.quotaResets,
       turn_active: !unavailable && state.serverTurnActive,
       cancelling: !unavailable && state.cancelling,
       compacting: !unavailable && state.compacting,

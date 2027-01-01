@@ -203,11 +203,6 @@ function SendLaterChoices({
 }) {
   const now = useNow();
 
-  function scheduleAfterReset(reset: { at: number; due: Date }) {
-    if (reset.at > Date.now()) void submit(reset.due.toISOString());
-    else refreshClock();
-  }
-
   return (
     <>
       <button type="button" className={MENU_ITEM} disabled={pending} onClick={() => void submit(null)}>
@@ -229,22 +224,9 @@ function SendLaterChoices({
           </button>
         );
       })}
-      {upcomingResets(quotaResets, parkedLimit, now).map((reset) => {
-        const time = formatResetTime(reset.due, now);
-        return (
-          <button
-            key={reset.label}
-            type="button"
-            className={`${MENU_ITEM} whitespace-nowrap`}
-            aria-label={`${reset.label} ${time}`}
-            disabled={pending}
-            onClick={() => scheduleAfterReset(reset)}
-          >
-            <span>{reset.label}</span>
-            <span className="ml-auto text-xs text-text-dim">{time}</span>
-          </button>
-        );
-      })}
+      {upcomingResets(quotaResets, parkedLimit, now).map((reset) => (
+        <ResetChoice key={reset.label} {...reset} now={now} pending={pending} submit={submit} />
+      ))}
       <button type="button" className={MENU_ITEM} disabled={pending} onClick={toggleCustom}>
         Pick a time…
       </button>
@@ -274,6 +256,42 @@ function SendLaterChoices({
         </div>
       )}
     </>
+  );
+}
+
+function ResetChoice({
+  label,
+  at,
+  due,
+  now,
+  pending,
+  submit,
+}: {
+  label: string;
+  at: number;
+  due: Date;
+  now: number;
+  pending: boolean;
+  submit: (dueAt: string | null) => Promise<void>;
+}) {
+  const time = formatResetTime(due, now);
+
+  function schedule() {
+    if (at > Date.now()) void submit(due.toISOString());
+    else refreshClock();
+  }
+
+  return (
+    <button
+      type="button"
+      className={`${MENU_ITEM} whitespace-nowrap`}
+      aria-label={`${label} ${time}`}
+      disabled={pending}
+      onClick={schedule}
+    >
+      <span>{label}</span>
+      <span className="ml-auto text-xs text-text-dim">{time}</span>
+    </button>
   );
 }
 

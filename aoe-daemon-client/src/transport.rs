@@ -102,9 +102,15 @@ pub async fn connect_unix(
     verify_peer: VerifyPeer,
     expected_pid: Option<u32>,
 ) -> Result<tokio::net::UnixStream, DaemonClientError> {
-    let stream = tokio::net::UnixStream::connect(path)
-        .await
-        .map_err(|error| unix_transport_error("connect", error))?;
+    let stream = loop {
+        match tokio::net::UnixStream::connect(path).await {
+            // The accept queue is full: the Daemon runs but is behind. Callers bound the wait.
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            stream => break stream.map_err(|error| unix_transport_error("connect", error))?,
+        }
+    };
     verify_peer(&stream, expected_pid)?;
     Ok(stream)
 }

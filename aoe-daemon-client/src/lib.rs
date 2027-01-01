@@ -2,6 +2,7 @@
 
 mod endpoint;
 mod error;
+mod patience;
 mod plugin_commands;
 mod runtime;
 pub mod runtime_read;
@@ -18,6 +19,7 @@ pub use error::{
     ApiErrorCode, ManagedResumeCause, TerminalSwitchReason, ERROR_CODE_HEADER,
     MANAGED_RESUME_ARGUMENT_HEADER, MANAGED_RESUME_CAUSE_HEADER,
 };
+pub use patience::{Patience, Waiting};
 pub use plugin_commands::*;
 pub use runtime::*;
 pub use scope::SessionScope;
@@ -63,6 +65,7 @@ pub struct DaemonClient {
     http: reqwest::Client,
     sessions_url: Url,
     credentials: Vec<(HeaderName, HeaderValue)>,
+    patience: Patience,
     #[cfg(unix)]
     unix: Option<UnixTransport>,
 }
@@ -107,8 +110,11 @@ pub enum DaemonClientError {
     UnixTransport,
     #[error("daemon peer is not owned by the current user")]
     PeerIdentity,
-    #[error("daemon request timed out; mutation outcome may be unknown")]
+    #[error("The AoE server did not answer in time. A change you asked for may still have happened, so check before you try again.")]
     Timeout,
+    /// A read got no answer from any of its attempts.
+    #[error("The AoE server did not answer within 5 minutes. Try again when it is less busy.")]
+    Unanswered,
     #[error("failed to build daemon HTTP client")]
     ClientBuild,
     #[error("daemon transport error")]
@@ -147,6 +153,12 @@ pub enum DaemonClientError {
     SetBaseRefused(SetBaseRefusal),
     #[error("Daemon could not resolve the diff-base selector")]
     SetBaseSelectionRefused(SessionLookupError),
+}
+
+impl DaemonClientError {
+    pub fn timed_out(&self) -> bool {
+        matches!(self, Self::Timeout | Self::Unanswered)
+    }
 }
 
 fn committed_failure_message(code: ApiErrorCode) -> &'static str {
@@ -345,7 +357,7 @@ fn public_creation_failure(body: &str, local_owner: bool) -> String {
 }
 
 impl DaemonClient {
-    /// Build a client with a 15-second timeout and redirects disabled.
+    /// Build a client with redirects disabled and the default [`Patience`].
     ///
     /// Bearer authentication requires HTTPS except for loopback HTTP endpoints.
     pub fn new(base_url: &str, bearer_token: Option<&str>) -> Result<Self, DaemonClientError> {
@@ -395,9 +407,15 @@ impl DaemonClient {
             http,
             sessions_url,
             credentials,
+            patience: Patience::default(),
             #[cfg(unix)]
             unix: None,
         })
+    }
+
+    pub fn with_patience(mut self, patience: Patience) -> Self {
+        self.patience = patience;
+        self
     }
 
     fn authenticated(&self) -> bool {
@@ -1703,12 +1721,9 @@ impl DaemonClient {
         for (name, value) in &self.credentials {
             request = request.header(name.clone(), value.clone());
         }
-        let mut request = request.build().map_err(|_| DaemonClientError::Transport)?;
+        let request = request.build().map_err(|_| DaemonClientError::Transport)?;
         let creating =
             request.method() == reqwest::Method::POST && request.url() == &self.sessions_url;
-        if request.timeout().is_none() {
-            *request.timeout_mut() = Some(DEFAULT_TIMEOUT);
-        }
         let expected_epoch = {
             let mut values = request.headers().get_all(RUNTIME_EPOCH_HEADER).iter();
             let value = values.next();
@@ -1900,6 +1915,16 @@ impl DaemonClient {
     }
 
     async fn execute(
+        &self,
+        request: reqwest::Request,
+        expected_pid: Option<u32>,
+    ) -> Result<reqwest::Response, DaemonClientError> {
+        self.patience
+            .send(request, |request| self.attempt(request, expected_pid))
+            .await
+    }
+
+    async fn attempt(
         &self,
         request: reqwest::Request,
         expected_pid: Option<u32>,

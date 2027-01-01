@@ -474,7 +474,7 @@ async fn catalog(
         } => CatalogError::Client(
             "this Daemon does not provide a plugin command catalog; upgrade the Daemon",
         ),
-        DaemonClientError::Timeout => CatalogError::Timeout,
+        error if error.timed_out() => CatalogError::Timeout,
         other => CatalogError::Client(client_error(&other).0),
     })?;
     Ok((client, catalog))

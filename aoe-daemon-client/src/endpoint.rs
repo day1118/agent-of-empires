@@ -3,7 +3,7 @@
 #[cfg(unix)]
 use crate::transport::UnixTransport;
 
-use super::{DaemonClient, DaemonClientError};
+use super::{DaemonClient, DaemonClientError, Patience};
 
 #[derive(Clone)]
 pub struct DaemonEndpoint {
@@ -12,6 +12,7 @@ pub struct DaemonEndpoint {
     pub base_url: String,
     token: Option<String>,
     pub source: Source,
+    patience: Patience,
     #[cfg(unix)]
     unix: Option<UnixTransport>,
 }
@@ -36,6 +37,7 @@ impl DaemonEndpoint {
             dashboard_url,
             token: None,
             source: Source::LocalDaemon,
+            patience: Patience::default(),
             unix: Some(unix),
         }
     }
@@ -56,6 +58,7 @@ impl DaemonEndpoint {
             dashboard_url: None,
             token,
             source,
+            patience: Patience::default(),
             #[cfg(unix)]
             unix: None,
         }
@@ -64,9 +67,20 @@ impl DaemonEndpoint {
     pub fn daemon_client(&self) -> Result<DaemonClient, DaemonClientError> {
         #[cfg(unix)]
         if let Some(unix) = &self.unix {
-            return DaemonClient::new_unix(unix.clone());
+            return Ok(DaemonClient::new_unix(unix.clone())?.with_patience(self.patience));
         }
-        DaemonClient::new(&self.base_url, self.bearer_token())
+        let client = DaemonClient::new(&self.base_url, self.bearer_token())?;
+        Ok(client.with_patience(self.patience))
+    }
+
+    /// Every client built from this endpoint waits with this patience.
+    pub fn with_patience(mut self, patience: Patience) -> Self {
+        self.patience = patience;
+        self
+    }
+
+    pub fn patience(&self) -> Patience {
+        self.patience
     }
 
     pub fn bearer_token(&self) -> Option<&str> {

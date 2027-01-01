@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 /// Version of the one-shot runtime-read exchange, independent of the HTTP runtime API.
 pub const PROTOCOL_VERSION: u16 = 7;
 /// Client establishment and exchange budget; also bounds the server's upgraded connection.
-pub const CONNECTION_BUDGET: Duration = Duration::from_secs(15);
+pub const CONNECTION_BUDGET: Duration = crate::patience::ATTEMPT_TIMEOUT;
 /// Frame and message ceiling for the one-shot exchange.
 pub const MESSAGE_LIMIT: usize = 16 * 1024 * 1024;
 

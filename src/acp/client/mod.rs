@@ -19,7 +19,7 @@ pub mod http;
 pub mod passphrase_session;
 pub mod ws;
 
-pub use daemon_manager::{locate_daemon, ManagerError};
+pub use daemon_manager::{locate_daemon, locate_daemon_with, ManagerError};
 pub use discovery::{discover, DiscoveryError};
 pub use http::{CodedError, HttpClient, HttpError, PluginCommandView, REPLAY_PAGE_SIZE};
 pub use ws::{

@@ -303,6 +303,7 @@ impl CommandFailure {
             | DaemonClientError::InsecureCredentialTransport
             | DaemonClientError::ClientBuild => !submitted,
             DaemonClientError::Timeout
+            | DaemonClientError::Unanswered
             | DaemonClientError::Transport
             | DaemonClientError::ResponseTooLarge { .. }
             | DaemonClientError::Decode(_)

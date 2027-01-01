@@ -49,12 +49,9 @@ pub async fn locate_daemon_with(patience: Patience) -> Result<DaemonEndpoint, Ma
         .with_patience(patience);
     let client = super::HttpClient::new(endpoint.clone())
         .map_err(|_| ManagerError::NoDaemonRunning(DiscoveryError::Unreachable))?;
-    client
-        .health_check()
-        .await
-        .map_err(|error| match error {
-            HttpError::Daemon(error) if error.timed_out() => ManagerError::NotAnswering,
-            _ => ManagerError::NoDaemonRunning(DiscoveryError::Unreachable),
-        })?;
+    client.health_check().await.map_err(|error| match error {
+        HttpError::Daemon(error) if error.timed_out() => ManagerError::NotAnswering,
+        _ => ManagerError::NoDaemonRunning(DiscoveryError::Unreachable),
+    })?;
     Ok(endpoint)
 }

@@ -19,7 +19,7 @@ use crate::acp::protocol::{
     StopAcpWorkerBody, StopAcpWorkerReceipt, SwitchAgentRequest, SwitchAgentResponse,
     SwitchProviderRequest, SwitchProviderResponse,
 };
-use crate::daemon::DaemonEndpoint;
+use crate::daemon::{DaemonEndpoint, Patience};
 use crate::plugin::ui_state::{TerminalPage, UiSnapshot};
 
 /// The daemon revives, waits for readiness and delivers before it answers a terminal send.
@@ -575,6 +575,43 @@ impl HttpClient {
         no_revive: bool,
         origin: crate::daemon::PromptOrigin,
     ) -> Result<PromptDispatchWire, HttpError> {
+        self.prompt_within(session_id, text, prompt_id, no_revive, origin, None)
+            .await
+    }
+
+    /// [`Self::prompt`] under an id the Daemon remembers, repeated while no answer comes back.
+    pub async fn prompt_until_answered(
+        &self,
+        session_id: &str,
+        text: &str,
+        prompt_id: &str,
+        no_revive: bool,
+        origin: crate::daemon::PromptOrigin,
+    ) -> Result<PromptDispatchWire, HttpError> {
+        let once = Self {
+            endpoint: self.endpoint.clone().with_patience(Patience::Screen),
+            ..self.clone()
+        };
+        let unanswered =
+            |error: &HttpError| matches!(error, HttpError::Daemon(e) if e.outcome_unknown());
+        self.endpoint
+            .patience()
+            .repeat(unanswered, |budget| {
+                let id = Some(prompt_id);
+                once.prompt_within(session_id, text, id, no_revive, origin, Some(budget))
+            })
+            .await
+    }
+
+    async fn prompt_within(
+        &self,
+        session_id: &str,
+        text: &str,
+        prompt_id: Option<&str>,
+        no_revive: bool,
+        origin: crate::daemon::PromptOrigin,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<PromptDispatchWire, HttpError> {
         let url = format!(
             "{}/api/sessions/{}/acp/prompt",
             self.endpoint.base_url,
@@ -590,6 +627,9 @@ impl HttpClient {
         let mut request = self.http.post(&url).json(&body);
         if let Some(origin) = origin.as_header_value() {
             request = request.header(crate::daemon::PromptOrigin::HEADER, origin);
+        }
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
         }
         let res = self.execute(request).await?;
         let res = check_status(res, session_id)?;

@@ -3,7 +3,7 @@
 use anyhow::{bail, Result};
 use clap::Args;
 
-use crate::acp::client::http::PromptDispositionWire;
+use crate::acp::client::http::{PromptDispositionWire, PromptReplayOutcome};
 use crate::acp::client::{HttpClient, HttpError};
 use crate::cli::daemon_start::require_daemon;
 use crate::server::session_service::TerminalPromptBlocker;
@@ -36,31 +36,81 @@ pub async fn run(profile: &str, args: SendArgs) -> Result<()> {
     sessions.retain(|s| s.profile == profile);
     let session = super::resolve_session(&args.identifier, &sessions)?;
 
-    let result = if session.view == View::Structured {
-        client
-            .prompt(
-                &session.id,
-                &args.message,
-                None,
-                args.no_revive,
-                crate::daemon::PromptOrigin::Cli,
-            )
+    let verb = if session.view == View::Structured {
+        prompt_once(&client, &session.id, &args.message, args.no_revive)
             .await
-            .map(|dispatch| match dispatch.disposition {
-                PromptDispositionWire::Sent => "Sent",
-                PromptDispositionWire::Steered => "Steered into",
-                PromptDispositionWire::Queued => "Queued",
-                PromptDispositionWire::Replayed => "Already accepted",
-            })
+            .map_err(|error| match error.downcast() {
+                Ok(error) => refusal(error, &args.identifier),
+                Err(error) => error,
+            })?
     } else {
         client
             .send_message(&session.id, &args.message, args.no_revive)
             .await
-            .map(|()| "Sent")
+            .map_err(|error| refusal(error, &args.identifier))?;
+        "Sent"
     };
-    let verb = result.map_err(|e| refusal(e, &args.identifier))?;
     println!("{verb} message to '{}'", session.title);
     Ok(())
+}
+
+/// Prompts a structured Session and says what became of the message. Repeats it while no
+/// answer comes back, if the Daemon then still delivers it only once.
+pub(crate) async fn prompt_once(
+    client: &HttpClient,
+    session_id: &str,
+    text: &str,
+    no_revive: bool,
+) -> Result<&'static str> {
+    let repeatable = match client.daemon_client().await?.runtime_info().await {
+        Ok(info) => recognises_repeats(info.app_version.as_deref()),
+        Err(error) if error.timed_out() => return Err(error.into()),
+        Err(_) => false,
+    };
+    let origin = crate::daemon::PromptOrigin::Cli;
+    let prompt_id = uuid::Uuid::new_v4().to_string();
+    let result = if repeatable {
+        client
+            .prompt_until_answered(session_id, text, &prompt_id, no_revive, origin)
+            .await
+    } else {
+        client
+            .prompt(session_id, text, None, no_revive, origin)
+            .await
+    };
+    let dispatch = match result {
+        Err(HttpError::Daemon(error)) if error.outcome_unknown() => return Err(unconfirmed()),
+        result => result?,
+    };
+    Ok(match (dispatch.disposition, dispatch.outcome) {
+        (PromptDispositionWire::Sent, _) => "Sent",
+        (PromptDispositionWire::Steered, _) => "Steered into",
+        (PromptDispositionWire::Queued, _) => "Queued",
+        (PromptDispositionWire::Replayed, Some(PromptReplayOutcome::Delivered)) => "Sent",
+        (PromptDispositionWire::Replayed, Some(PromptReplayOutcome::Queued)) => "Queued",
+        (PromptDispositionWire::Replayed, Some(PromptReplayOutcome::Cleared)) => {
+            bail!("Your message was not sent. It was removed from the queue.")
+        }
+        (PromptDispositionWire::Replayed, Some(PromptReplayOutcome::DeliveryUnknown)) => {
+            return Err(unconfirmed())
+        }
+        (PromptDispositionWire::Replayed, None) => "Already accepted",
+    })
+}
+
+fn unconfirmed() -> anyhow::Error {
+    anyhow::anyhow!(
+        "The AoE server did not confirm your message, so it may or may not have arrived. Check \
+         the conversation before you send it again."
+    )
+}
+
+/// Whether the Daemon answers a repeated prompt id or creation key from its first outcome.
+/// An older one could run the request twice.
+pub(super) fn recognises_repeats(app_version: Option<&str>) -> bool {
+    app_version
+        .and_then(|version| semver::Version::parse(version).ok())
+        .is_some_and(|version| version >= semver::Version::new(1, 29, 0))
 }
 
 /// Validate against and default from the daemon, through the client that carries its credentials.
@@ -83,11 +133,8 @@ pub(super) async fn resolve_profile(client: &HttpClient, profile: &str) -> Resul
 
 /// The client carries only a validated refusal code, so the wording lives here.
 fn refusal(error: HttpError, identifier: &str) -> anyhow::Error {
-    if matches!(&error, HttpError::Daemon(error) if error.timed_out()) {
-        return anyhow::anyhow!(
-            "The AoE server did not answer in time. Your message may have arrived. Check the \
-             conversation before you send it again."
-        );
+    if matches!(&error, HttpError::Daemon(error) if error.outcome_unknown()) {
+        return unconfirmed();
     }
     let HttpError::Server { body, .. } = &error else {
         return error.into();
@@ -183,6 +230,18 @@ mod tests {
         let error = client.send_message("other", "hi", true).await.unwrap_err();
         assert!(refusal(error, "other").to_string().contains("start_failed"));
         server.abort();
+    }
+
+    #[test]
+    fn an_older_daemon_is_never_sent_a_repeat() {
+        for (version, expected) in [
+            (None, false),
+            (Some("1.28.0"), false),
+            (Some("1.29.0"), true),
+            (Some("2.0.0"), true),
+        ] {
+            assert_eq!(recognises_repeats(version), expected, "{version:?}");
+        }
     }
 
     #[tokio::test]

@@ -19,7 +19,7 @@ pub use error::{
     ApiErrorCode, ManagedResumeCause, TerminalSwitchReason, ERROR_CODE_HEADER,
     MANAGED_RESUME_ARGUMENT_HEADER, MANAGED_RESUME_CAUSE_HEADER,
 };
-pub use patience::{Patience, Waiting};
+pub use patience::{retry_delays, Patience, Waiting};
 pub use plugin_commands::*;
 pub use runtime::*;
 pub use scope::SessionScope;
@@ -158,6 +158,11 @@ pub enum DaemonClientError {
 impl DaemonClientError {
     pub fn timed_out(&self) -> bool {
         matches!(self, Self::Timeout | Self::Unanswered)
+    }
+
+    /// No answer came back, so a change may or may not have happened.
+    pub fn outcome_unknown(&self) -> bool {
+        matches!(self, Self::Timeout | Self::Transport | Self::UnixTransport)
     }
 }
 

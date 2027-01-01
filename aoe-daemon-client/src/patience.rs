@@ -37,8 +37,8 @@ pub enum Patience {
 
 impl Patience {
     /// Runs `attempt` with the time it may take, again while its error is `unanswered`.
-    /// Only for work that changes nothing.
-    pub async fn read<T, E, F>(
+    /// Only for work that changes nothing, or whose repeat the Daemon recognises.
+    pub async fn repeat<T, E, F>(
         self,
         unanswered: fn(&E) -> bool,
         mut attempt: impl FnMut(Duration) -> F,
@@ -51,7 +51,7 @@ impl Patience {
         };
         let started = Instant::now();
         let budget = || ATTEMPT_TIMEOUT.min(TOTAL_TIMEOUT.saturating_sub(started.elapsed()));
-        for delay in RETRY_DELAYS {
+        for delay in retry_delays() {
             let reply = announcing(notify, started, attempt(budget())).await;
             if !reply.as_ref().is_err_and(unanswered) {
                 return reply;
@@ -60,7 +60,7 @@ impl Patience {
                 elapsed: started.elapsed(),
                 retrying: true,
             });
-            tokio::time::sleep(stretched(delay)).await;
+            tokio::time::sleep(delay).await;
         }
         announcing(notify, started, attempt(budget())).await
     }
@@ -82,7 +82,7 @@ impl Patience {
                 send(request).await
             }
             Self::Command(_) if own.is_none() && changes_nothing(&request) => self
-                .read(DaemonClientError::timed_out, move |budget| {
+                .repeat(DaemonClientError::timed_out, move |budget| {
                     let reply = request.try_clone().map(|mut request| {
                         *request.timeout_mut() = Some(budget);
                         send(request)
@@ -134,10 +134,13 @@ async fn announcing<T>(notify: fn(Waiting), started: Instant, reply: impl Future
     reply.await
 }
 
-/// Keeps commands that timed out together from coming back together.
-fn stretched(delay: Duration) -> Duration {
-    let random = RandomState::new().build_hasher().finish();
-    delay + delay.mul_f64(random as f64 / u64::MAX as f64)
+/// The pause before each repeat. Random, so commands that timed out together do not come
+/// back together.
+pub fn retry_delays() -> impl Iterator<Item = Duration> {
+    RETRY_DELAYS.into_iter().map(|delay| {
+        let random = RandomState::new().build_hasher().finish();
+        delay + delay.mul_f64(random as f64 / u64::MAX as f64)
+    })
 }
 
 #[cfg(test)]
